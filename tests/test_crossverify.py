@@ -457,7 +457,8 @@ def test_holdout_multifamily_traces_and_offline_integrity() -> None:
 
     bm = json.loads(bm_path.read_text(encoding="utf-8"))
     assert len(bm["single_pass_5_families"]) == 5
-    assert bm["truncated_calls_max_tokens"] == 0
+    assert sum(s["truncated_max_tokens"] for s in bm["single_pass_5_families"]) == 0
+    assert bm["truncated_calls_max_tokens"] == sum(1 for r in recs if r["stop_reason"] == "max_tokens")
     strict = next(r for r in bm["zero_refit_routing_transfer"] if r["policy"] == "S5_ParetoRouter_Strict_ZeroRefit")
     debate = next(r for r in bm["zero_refit_routing_transfer"] if r["policy"] == "S4_Debate_3Family")
     assert strict["correct"] > debate["correct"]

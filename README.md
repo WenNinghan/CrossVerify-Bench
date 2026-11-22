@@ -36,7 +36,7 @@ python scripts/run_fresh_holdout.py --high-effort
 
 ## Multi-family factorial & zero-refit routing on the 24 new questions
 
-To resolve the four methodological questions left open above—(1) unbatched 1-question-per-call evaluation across all 5 model families, (2) explicit recording of `max_tokens`, `system_hash`, and provider `stop_reason` (`0` truncated `max_tokens` calls across all `342` cached calls), (3) an **unconfounded `Guardrail × Critic` factorial** separating the zero-oracle guardrail from critic capability, and (4) **zero-refit out-of-suite routing transfer**—[`scripts/run_fresh_holdout_multifamily.py`](scripts/run_fresh_holdout_multifamily.py) evaluates `data/fresh_holdout.json` (`SHA256 = a7598623...`, untouched) via `/v1/messages`:
+To resolve the four methodological questions left open above—(1) unbatched 1-question-per-call evaluation across all 5 model families, (2) explicit recording of `max_tokens`, `system_hash`, and provider `stop_reason` (`0/120` single-pass truncations; `8/342` = `2.3%` `max_tokens` hits on long critic/repair traces, all explicitly logged), (3) an **unconfounded `Guardrail × Critic` factorial** separating the zero-oracle guardrail from critic capability, and (4) **zero-refit out-of-suite routing transfer**—[`scripts/run_fresh_holdout_multifamily.py`](scripts/run_fresh_holdout_multifamily.py) evaluates `data/fresh_holdout.json` (`SHA256 = a7598623...`, untouched) via `/v1/messages`:
 
 | Single-pass model family (unbatched, `N = 24`) | Exact correct | Accuracy | Zero-oracle MicroCheck pass | `max_tokens` truncations | Mean tokens / item |
 | --- | ---: | ---: | ---: | ---: | ---: |
