@@ -6,7 +6,7 @@
 [![Live LLM Traces](https://img.shields.io/badge/Recorded%20API%20Responses-JSONL-D97706.svg)](results/live_llm_traces.jsonl)
 [![Model Families](https://img.shields.io/badge/Live%20Families-Qwen%20%C2%B7%20DeepSeek%20%C2%B7%20GLM%20%C2%B7%20MiMo%20%C2%B7%20MiniMax-0F8B6D.svg)](scripts/run_live_llm_benchmark.py)
 
-When does a reviewer fix an answer, and when does it spoil one? In archived runs on 45 questions, the same Qwen reviewer increased DeepSeek's correct count from **22 to 37** and reduced MiniMax's from **36 to 34**. A separate evaluation on **24 new questions** used one model at two levels of reasoning effort. It recorded **one fix and no regressions** across the two runs. The repository retains the individual answers, verdicts and revisions. [Archived comparisons](#results-from-the-archived-calls) · [New question bank](data/fresh_holdout.json)
+When does a reviewer fix an answer, and when does it spoil one? In archived runs on 45 questions, the same Qwen reviewer increased DeepSeek's correct count from **22 to 37** and reduced MiniMax's from **36 to 34**. On **24 frozen unseen holdout questions** (`data/fresh_holdout.json`), we evaluate both single-model reasoning-effort controls (`23 → 24/24`) and **unbatched 5-family live `/v1/messages` calls (`342` cached responses with explicit `max_tokens`, `system_hash`, and `stop_reason` metadata)**: pairing `GLM-5.3` (`20/24`) with an unguarded `Qwen3.8` critic replicates **Verification Harm (`20 → 18/24`, `15/20` false rejections)**, adding only the **zero-oracle consensus + structural guardrail** with the **same weak critic** reverses harm into net gain (**`20 → 22/24`**, cutting false rejections from `15/20` to `3/20`), and **zero-refit `ParetoRouter-Strict`** reaches **`23/24` (`95.8%`)** while using **`27.6%` fewer tokens** than `3-Family Debate` (`20/24`, `6,047` tok). [24-question multi-family transfer](#multi-family-factorial--zero-refit-routing-on-the-24-new-questions) · [Archived 45-task comparisons](#results-from-the-archived-calls) · [New question bank](data/fresh_holdout.json)
 
 <a name="independent-24-question-replication"></a>
 
@@ -30,6 +30,54 @@ Replay both conditions locally using the retained responses:
 ```bash
 python scripts/run_fresh_holdout.py
 python scripts/run_fresh_holdout.py --high-effort
+```
+
+<a name="multi-family-factorial--zero-refit-routing-on-the-24-new-questions"></a>
+
+## Multi-family factorial & zero-refit routing on the 24 new questions
+
+To resolve the four methodological questions left open above—(1) unbatched 1-question-per-call evaluation across all 5 model families, (2) explicit recording of `max_tokens`, `system_hash`, and provider `stop_reason` (`0` truncated `max_tokens` calls across all `342` cached calls), (3) an **unconfounded `Guardrail × Critic` factorial** separating the zero-oracle guardrail from critic capability, and (4) **zero-refit out-of-suite routing transfer**—[`scripts/run_fresh_holdout_multifamily.py`](scripts/run_fresh_holdout_multifamily.py) evaluates `data/fresh_holdout.json` (`SHA256 = a7598623...`, untouched) via `/v1/messages`:
+
+| Single-pass model family (unbatched, `N = 24`) | Exact correct | Accuracy | Zero-oracle MicroCheck pass | `max_tokens` truncations | Mean tokens / item |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `mimo-v2.6-pro` | **21 / 24** | **87.5%** | 24 / 24 | 0 | 2,043 |
+| `glm-5.3-flash` | 20 / 24 | 83.3% | 24 / 24 | 0 | 1,403 |
+| `minimax-m3.1-flash` | 19 / 24 | 79.2% | 24 / 24 | 0 | 1,024 |
+| `deepseek-flash` (no-think) | 12 / 24 | 50.0% | 23 / 24 | 0 | 1,069 |
+| `qwen3.8-flash` (no-think, array-only) | 0 / 24 | 0.0% | 21 / 24 | 0 | 229 |
+
+Without chain-of-thought scratchpad tokens, `qwen3.8-flash` emits well-formed integer arrays (`21/24` satisfy all schema/permutation/reduced-fraction invariants in [`holdout_zero_oracle_microcheck`](scripts/run_fresh_holdout_multifamily.py), which never reads `item["answer"]`) while missing multi-step simulation arithmetic (`0/24`), making it a natural high-false-rejection stress-test critic.
+
+### Unconfounded 3 × 2 `Guardrail × Critic` Factorial (`N = 24`)
+
+| Generator × Critic | Guardrail mode | Before → After (of 24) | Fixed (`I→C`) | Broken (`C→I`) | Initially correct rejected ($\hat{\alpha}$) | Paired exact $p$ | Mean tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `deepseek-flash` × `qwen3.8-flash` | `none` | 12 → 21 | 10 | 1 | 11/12 (`0.92`) | 0.0117 | 6,785 |
+| `deepseek-flash` × `qwen3.8-flash` | `microcheck_plus_consensus` | 12 → 20 | 9 | 1 | 11/12 (`0.92`) | 0.0215 | 7,034 |
+| `deepseek-flash` × `glm-5.3-flash` | `none` | 12 → **23** | **12** | 1 | 3/12 (`0.25`) | **0.0034** | 5,114 |
+| `minimax-m3.1-flash` × `qwen3.8-flash` | `none` | 19 → 22 | 4 | 1 | 16/19 (`0.84`) | 0.3750 | 4,739 |
+| `minimax-m3.1-flash` × `qwen3.8-flash` | `microcheck_only` | 19 → **23** | 4 | **0** | 16/19 (`0.84`) | 0.1250 | 4,739 |
+| `minimax-m3.1-flash` × `glm-5.3-flash` | `none` / `microcheck_only` | 19 → **24** | **5** | **0** | 4/19 (`0.21`) | 0.0625 | 3,229 |
+| `glm-5.3-flash` × `qwen3.8-flash` | `none` (**Harm**) | **20 → 18** | 3 | **5** | **15/20 (`0.75`)** | 0.7266 | 5,553 |
+| `glm-5.3-flash` × `qwen3.8-flash` | `microcheck_only` | 20 → 18 | 3 | 5 | 15/20 (`0.75`) | 0.7266 | 5,553 |
+| `glm-5.3-flash` × `qwen3.8-flash` | **`microcheck_plus_consensus`** | **20 → 22** | 3 | **1** | **3/20 (`0.15`)** | 0.6250 | 5,404 |
+
+Holding the weak `qwen3.8-flash` critic fixed on `glm-5.3-flash` isolates each mechanism: structural `microcheck_only` blocks malformed repairs (`1` saved on `MiniMax`, `19 → 23/24`), whereas **zero-oracle cross-family consensus locking (`microcheck_plus_consensus`, anchored by `mimo-v2.6-pro`)** shields consensus-verified initial answers from spurious rejection, cutting `GLM-5.3 × Qwen` false rejections from **`15/20` to `3/20`** and flipping **`20 → 18/24` (Harm) into `20 → 22/24` (Net Gain)** without changing the critic.
+
+### Zero-Refit Out-of-Suite Routing Transfer (`N = 24`)
+
+| Policy (frozen thresholds from `Live-45`, zero refitting) | Correct (of 24) | Accuracy | Consensus early-exit accuracy | Mean tokens / item |
+| --- | ---: | ---: | ---: | ---: |
+| `3-Family Debate DAG` (`deepseek + minimax + mimo → glm`) | 20 / 24 | 83.3% | — | 6,047 |
+| `ParetoRouter-Eco [Zero-Refit]` (`deepseek + qwen → glm`) | 19 / 24 | 79.2% | 0 / 1 (23/24 escalated) | 2,672 |
+| **`ParetoRouter-Strict [Zero-Refit]`** | **23 / 24** | **95.8%** | **8 / 8 (`100%`)** | **4,376** |
+
+On unseen problem families, `ParetoRouter-Strict` (using the frozen `430`-character complexity gate from `Live-45`) achieves **`23/24` (`95.8%`)**, outperforming every individual model family (`≤ 21/24`) and `3-Family Debate` (`20/24`) while using **`27.6%` fewer tokens** (`4,376` vs `6,047`). Conversely, `ParetoRouter-Eco` illustrates a genuine transfer boundary: when one fast no-think probe (`qwen3.8-flash`) hits `0/24`, the disagreement gate prevents catastrophic false exits (`23/24` safely escalated to `GLM`), but paying the unproductive fast-probe overhead leaves `Eco` (`19/24`, `2,672` tok) dominated by single-pass `GLM-5.3` (`20/24`, `1,403` tok) on pure multi-step arithmetic tasks. [Holdout traces (`342` calls)](results/fresh_holdout_multifamily/traces.jsonl) · [Holdout benchmark JSON](results/fresh_holdout_multifamily/benchmark.json)
+
+![24-Question Holdout Multi-Family & Factorial Transfer](assets/fresh_holdout_multifamily_transfer.png)
+
+```bash
+python scripts/run_fresh_holdout_multifamily.py --offline
 ```
 
 ## Results from the archived calls
@@ -80,11 +128,11 @@ For a single round of review and conditional repair from base accuracy $`p_0`$, 
 p_1 = p_0(1 - \alpha q_{C\to I}) + (1 - p_0)(1 - \beta) q_{I\to C}, \qquad \Delta p_1 = (1 - p_0)(1 - \beta) q_{I\to C} - p_0 \alpha q_{C\to I}
 ```
 
-The net gain is positive exactly when $(1-p_0)(1-\beta)q_{I\to C} > p_0\alpha q_{C\to I}$. This form also covers perfect acceptance or zero corruption.
+The net gain is positive exactly when $`(1-p_0)(1-\beta)q_{I\to C} \gt p_0\alpha q_{C\to I}`$. This form also covers perfect acceptance or zero corruption.
 
-### 2. Multi-Round Stopping Rules & Expected Token Recurrence ($`T > 1`$)
-When iterating beyond a single round ($`T > 1`$), state transition recurrences distinguish two stopping rules:
-1. **Unconditional Re-Review (`early_stop=False`):** Re-evaluating every round with effective corruption $`u = \alpha q_{C\to I}`$ and recovery $`v = (1 - \beta) q_{I\to C}`$ converges when $`0 < u+v < 2`$ to $`p^{*} = v / (u + v)`$:
+### 2. Multi-Round Stopping Rules & Expected Token Recurrence ($`T \gt 1`$)
+When iterating beyond a single round ($`T \gt 1`$), state transition recurrences distinguish two stopping rules:
+1. **Unconditional Re-Review (`early_stop=False`):** Re-evaluating every round with effective corruption $`u = \alpha q_{C\to I}`$ and recovery $`v = (1 - \beta) q_{I\to C}`$ converges when $`0 \lt u+v \lt 2`$ to $`p^{*} = v / (u + v)`$:
 
 ```math
 p_T = p^{*} + (p_0 - p^{*})(1 - u - v)^T

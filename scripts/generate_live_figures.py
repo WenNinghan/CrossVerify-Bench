@@ -133,7 +133,7 @@ def plot_live_pareto_frontier(data: Dict[str, Any], out_path: Path) -> None:
         "S5_ParetoRouter_Strict": (3420, 101.4, "ParetoRouter-Strict (Ours)"),
         "S3_DeepSeek_ToolGLMVer": (2320, 82.8, "DeepSeek + MicroCheck + GLM Ver"),
         "S4_HeteroDebate_3Family": (4220, 98.0, "3-Family Debate DAG"),
-        "S3_MiniMax_WeakQwenCritic": (3560, 74.8, "MiniMax + Weak Critic [Harm]"),
+        "S3_MiniMax_WeakQwenCritic": (3650, 66.2, "MiniMax + Weak Critic [Harm]"),
         "S3_GLM53_WeakQwenCritic": (5250, 87.8, "GLM-5.3 + Weak Critic [Harm]"),
     }
     cfg_map = {c["config_id"]: c for c in cfgs}
@@ -333,9 +333,192 @@ def plot_live_verification_harm_audit(data: Dict[str, Any], out_path: Path) -> N
     print(f"Saved {out_path}")
 
 
+def plot_fresh_holdout_multifamily(mf_data: Dict[str, Any], out_path: Path) -> None:
+    """Render 300-DPI 24-question out-of-suite multi-family & 3x2 guardrail x critic factorial figure."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.6, 6.1), gridspec_kw={"width_ratios": [1.08, 1.18]})
+
+    # Panel (a): 5-Family Single-Pass vs Zero-Refit Routing & Debate on 24 Unseen Holdout Questions
+    sp = mf_data["single_pass_5_families"]
+    rt = mf_data["zero_refit_routing_transfer"]
+
+    sp_xs = [s["mean_tokens"] for s in sp]
+    sp_ys = [s["accuracy"] * 100.0 for s in sp]
+    ax1.scatter(
+        sp_xs,
+        sp_ys,
+        s=115,
+        c="#1B4F72",
+        marker="o",
+        edgecolors="#111111",
+        linewidths=1.2,
+        zorder=5,
+        label="S1: Single-Pass (5 Live Families)",
+    )
+
+    # Smart non-overlapping placement for 5 single-pass + 3 routing points
+    pts_to_label = []
+    for s in sp:
+        short = (
+            s["model"]
+            .replace("-flash", "")
+            .replace("-m3.1", "-M3.1")
+            .replace("-v2.6-pro", "-V2.6")
+            .replace("qwen3.8", "Qwen3.8")
+            .replace("deepseek", "DeepSeek")
+            .replace("minimax", "MiniMax")
+            .replace("mimo", "MiMo")
+            .replace("glm-5.3", "GLM-5.3")
+        )
+        pts_to_label.append((s["mean_tokens"], s["accuracy"] * 100.0, f"{short} ({s['correct']}/24)", "#1B4F72"))
+
+    pol_styles = {
+        "S4_Debate_3Family": ("#A93226", "D", 130, "3-Family Debate DAG"),
+        "S5_ParetoRouter_Eco_ZeroRefit": ("#0B6E4F", "P", 165, "Router-Eco [Zero-Refit]"),
+        "S5_ParetoRouter_Strict_ZeroRefit": ("#065F46", "P", 165, "Router-Strict [Zero-Refit]"),
+    }
+    for r in rt:
+        col, mk, sz, name_lbl = pol_styles[r["policy"]]
+        ax1.scatter(
+            r["mean_tokens"],
+            r["accuracy"] * 100.0,
+            s=sz,
+            c=col,
+            marker=mk,
+            edgecolors="#111111",
+            linewidths=1.3,
+            zorder=7,
+            label=name_lbl,
+        )
+        pts_to_label.append(
+            (r["mean_tokens"], r["accuracy"] * 100.0, f"{name_lbl} ({r['correct']}/24)", col)
+        )
+
+    # Draw empirical Pareto frontier on 24-question holdout
+    all_pts = [(m["mean_tokens"], m["accuracy"] * 100.0) for m in sp] + [
+        (r["mean_tokens"], r["accuracy"] * 100.0) for r in rt
+    ]
+    all_pts_sorted = sorted(all_pts, key=lambda z: (z[0], -z[1]))
+    front_pts: List[Tuple[float, float]] = []
+    best_acc = -1.0
+    for tx_p, ty_p in all_pts_sorted:
+        if ty_p > best_acc + 1e-6:
+            front_pts.append((tx_p, ty_p))
+            best_acc = ty_p
+    ax1.plot(
+        [p[0] for p in front_pts],
+        [p[1] for p in front_pts],
+        color="#0F766E",
+        lw=2.1,
+        ls="-",
+        zorder=4,
+        label="Empirical Holdout Frontier",
+    )
+
+    max_x = max(p[0] for p in pts_to_label) * 1.25
+    ax1.set_xlim(0, max_x)
+    ax1.set_ylim(-4.0, 110.0)
+
+    # Explicit non-overlapping offsets (dx, dy) in data coordinates for crisp journal typography
+    custom_offsets = {
+        "Qwen3.8": (420.0, 4.5),
+        "DeepSeek": (480.0, -7.0),
+        "MiniMax-M3.1": (420.0, -10.5),
+        "GLM-5.3": (-980.0, 10.5),
+        "MiMo-V2.6": (360.0, 8.5),
+        "Router-Eco [Zero-Refit]": (280.0, -11.5),
+        "Router-Strict [Zero-Refit]": (350.0, 5.5),
+        "3-Family Debate DAG": (-1750.0, -11.5),
+    }
+    for px, py, txt, col in pts_to_label:
+        dx, dy = 350.0, 5.0
+        for k_pref, off_xy in custom_offsets.items():
+            if txt.startswith(k_pref):
+                dx, dy = off_xy
+                break
+        tx = max(120.0, min(max_x * 0.76, px + dx))
+        ty = max(1.5, min(104.5, py + dy))
+        ax1.annotate(
+            txt,
+            xy=(px, py),
+            xytext=(tx, ty),
+            fontsize=8.2,
+            fontfamily="Times New Roman",
+            fontweight="bold",
+            color=col,
+            arrowprops={"arrowstyle": "-|>", "color": col, "lw": 0.95, "alpha": 0.85},
+        )
+
+    ax1.set_xlabel("Mean Input + Output Tokens per Question (Unbatched)")
+    ax1.set_ylabel("Exact Integer-Array Accuracy (%)")
+    ax1.set_title("(a) 24-Question Holdout: 5 Families & Zero-Refit Routing")
+    ax1.legend(loc="lower right", fontsize=8.3)
+    _polish_journal_ax(ax1)
+
+    # Panel (b): 3x2 Guardrail x Critic Factorial on DeepSeek & MiniMax (+ GLM + Qwen Probe)
+    fac = mf_data["guardrail_x_critic_factorial"]
+    pair_order = [
+        ("deepseek-flash", "qwen3.8-flash", "DeepSeek +\nQwen Critic"),
+        ("deepseek-flash", "glm-5.3-flash", "DeepSeek +\nGLM Critic"),
+        ("minimax-m3.1-flash", "qwen3.8-flash", "MiniMax +\nQwen Critic"),
+        ("minimax-m3.1-flash", "glm-5.3-flash", "MiniMax +\nGLM Critic"),
+        ("glm-5.3-flash", "qwen3.8-flash", "GLM-5.3 +\nQwen Critic"),
+    ]
+    fac_lookup = {(r["generator"], r["critic"], r["guardrail"]): r for r in fac}
+    xp = np.arange(len(pair_order))
+    bw = 0.21
+
+    base_vals = [fac_lookup[(g, c, "none")]["accuracy_before"] * 100.0 for g, c, _ in pair_order]
+    none_vals = [fac_lookup[(g, c, "none")]["accuracy_after"] * 100.0 for g, c, _ in pair_order]
+    micro_vals = [fac_lookup[(g, c, "microcheck_only")]["accuracy_after"] * 100.0 for g, c, _ in pair_order]
+    cons_vals = [
+        fac_lookup[(g, c, "microcheck_plus_consensus")]["accuracy_after"] * 100.0
+        for g, c, _ in pair_order
+    ]
+
+    ax2.bar(xp - 1.5 * bw, base_vals, width=bw, color="#94A3B8", edgecolor="#111111", lw=0.95, hatch="//", label="Initial Single-Pass")
+    b1 = ax2.bar(xp - 0.5 * bw, none_vals, width=bw, color="#B03A2E", edgecolor="#111111", lw=0.95, label="Review (No Guardrail)")
+    b2 = ax2.bar(xp + 0.5 * bw, micro_vals, width=bw, color="#C55A11", edgecolor="#111111", lw=0.95, label="+ Structural MicroCheck")
+    b3 = ax2.bar(xp + 1.5 * bw, cons_vals, width=bw, color="#0B6E4F", edgecolor="#111111", lw=0.95, label="+ MicroCheck & Consensus Lock")
+
+    for bars in (b1, b2, b3):
+        for bar in bars:
+            v = bar.get_height()
+            ax2.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                v + 1.0,
+                f"{round(v * 24 / 100.0):.0f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.7,
+                fontfamily="Times New Roman",
+                fontweight="bold",
+                color="#111111",
+            )
+
+    ax2.set_xticks(xp)
+    ax2.set_xticklabels([lbl for _, _, lbl in pair_order], fontsize=8.8)
+    ax2.set_ylim(0, 114.0)
+    ax2.set_ylabel("Exact Holdout Accuracy (%) [Bar Tops Show Count / 24]")
+    ax2.set_title("(b) Unconfounded Guardrail × Critic Factorial (N = 24)")
+    ax2.legend(loc="lower right", fontsize=8.1, ncol=2)
+    _polish_journal_ax(ax2, bar_chart=True)
+
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path)
+    plt.close(fig)
+    print(f"Saved {out_path}")
+
+
 if __name__ == "__main__":
     json_path = ROOT / "results" / "live_llm_benchmark.json"
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     _apply_journal_style()
     plot_live_pareto_frontier(payload, ROOT / "assets" / "live_llm_pareto_frontier.png")
     plot_live_verification_harm_audit(payload, ROOT / "assets" / "live_llm_verification_harm_audit.png")
+    mf_path = ROOT / "results" / "fresh_holdout_multifamily" / "benchmark.json"
+    if mf_path.exists():
+        mf_payload = json.loads(mf_path.read_text(encoding="utf-8"))
+        plot_fresh_holdout_multifamily(
+            mf_payload, ROOT / "assets" / "fresh_holdout_multifamily_transfer.png"
+        )

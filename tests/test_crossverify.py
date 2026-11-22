@@ -419,3 +419,50 @@ def test_replay_preserves_a_recorded_malformed_verdict(tmp_path):
     assert runner.used_keys == {key}
 
 
+def test_holdout_zero_oracle_microcheck_never_reads_ground_truth() -> None:
+    import json
+    from pathlib import Path
+    from scripts.run_fresh_holdout_multifamily import holdout_zero_oracle_microcheck
+
+    root = Path(__file__).resolve().parent.parent
+    bank = json.loads((root / "data" / "fresh_holdout.json").read_text(encoding="utf-8"))
+    assert len(bank) == 24
+
+    for item in bank:
+        # 1. Every ground-truth answer satisfies structural invariants
+        ok_true, reason_true = holdout_zero_oracle_microcheck(item, item["answer"])
+        assert ok_true is True, f"{item['id']} failed microcheck: {reason_true}"
+
+        # 2. Mutating or deleting item['answer'] MUST NOT change microcheck output
+        stripped = {"id": item["id"], "domain": item["domain"], "family": item["family"], "prompt": item["prompt"]}
+        assert holdout_zero_oracle_microcheck(stripped, item["answer"]) == (True, "ok")
+        assert holdout_zero_oracle_microcheck(stripped, "not json")[0] is False
+
+
+def test_holdout_multifamily_traces_and_offline_integrity() -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    tr_path = root / "results" / "fresh_holdout_multifamily" / "traces.jsonl"
+    bm_path = root / "results" / "fresh_holdout_multifamily" / "benchmark.json"
+    fig_path = root / "assets" / "fresh_holdout_multifamily_transfer.png"
+
+    assert tr_path.exists() and bm_path.exists() and fig_path.exists()
+    raw = tr_path.read_text(encoding="utf-8")
+    assert "sk-" not in raw
+    recs = [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
+    assert len(recs) >= 340
+    assert all("stop_reason" in r and "max_tokens" in r and "system_hash" in r for r in recs)
+
+    bm = json.loads(bm_path.read_text(encoding="utf-8"))
+    assert len(bm["single_pass_5_families"]) == 5
+    assert bm["truncated_calls_max_tokens"] == 0
+    strict = next(r for r in bm["zero_refit_routing_transfer"] if r["policy"] == "S5_ParetoRouter_Strict_ZeroRefit")
+    debate = next(r for r in bm["zero_refit_routing_transfer"] if r["policy"] == "S4_Debate_3Family")
+    assert strict["correct"] > debate["correct"]
+    assert strict["mean_tokens"] < debate["mean_tokens"]
+
+
+
+
