@@ -237,14 +237,41 @@ class HoldoutLiveClient:
         return model in ("deepseek-flash", "qwen3.8-flash")
 
     @classmethod
-    def make_key(cls, model: str, role: str, item_id: str, prompt: str) -> str:
-        max_tok = cls._max_tok_for(model)
-        nt = int(cls._disable_thinking_for(model))
+    def make_key(
+        cls,
+        model: str,
+        role: str,
+        item_id: str,
+        prompt: str,
+        disable_thinking_override: Optional[bool] = None,
+        max_tok_override: Optional[int] = None,
+    ) -> str:
+        max_tok = max_tok_override if max_tok_override is not None else cls._max_tok_for(model)
+        nt = int(
+            disable_thinking_override
+            if disable_thinking_override is not None
+            else cls._disable_thinking_for(model)
+        )
         raw = f"{PROMPT_VERSION}|sys={SYSTEM_HASH}|m={model}|nt={nt}|mt={max_tok}|r={role}|id={item_id}|{prompt}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
-    def invoke(self, model: str, role: str, item_id: str, prompt: str) -> Dict[str, Any]:
-        ck = self.make_key(model, role, item_id, prompt)
+    def invoke(
+        self,
+        model: str,
+        role: str,
+        item_id: str,
+        prompt: str,
+        disable_thinking_override: Optional[bool] = None,
+        max_tok_override: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        ck = self.make_key(
+            model,
+            role,
+            item_id,
+            prompt,
+            disable_thinking_override=disable_thinking_override,
+            max_tok_override=max_tok_override,
+        )
         with self._lock:
             hit = self._cache.get(ck)
         if hit is not None:
@@ -260,8 +287,12 @@ class HoldoutLiveClient:
             if self.base_url.endswith("/v1")
             else f"{self.base_url}/v1/messages"
         )
-        max_tok = self._max_tok_for(model)
-        nt = self._disable_thinking_for(model)
+        max_tok = max_tok_override if max_tok_override is not None else self._max_tok_for(model)
+        nt = (
+            disable_thinking_override
+            if disable_thinking_override is not None
+            else self._disable_thinking_for(model)
+        )
         payload: Dict[str, Any] = {
             "model": model,
             "max_tokens": max_tok,
@@ -410,7 +441,32 @@ def exact_binomial_two_sided_p(wins: int, losses: int) -> float:
         return 1.0
     k = min(wins, losses)
     tail = sum(math.comb(n, i) for i in range(k + 1)) / (2 ** n)
-    return round(min(1.0, 2.0 * tail), 4)
+    return round(min(1.0, 2.0 * tail), 6)
+
+
+def holm_adjust(p_vals: List[float]) -> List[float]:
+    m = len(p_vals)
+    order = sorted(range(m), key=lambda i: p_vals[i])
+    adj = [1.0] * m
+    running = 0.0
+    for rank, idx in enumerate(order):
+        running = max(running, min(1.0, p_vals[idx] * (m - rank)))
+        adj[idx] = round(running, 6)
+    return adj
+
+
+def paired_bootstrap_pp(vec_a: List[int], vec_b: List[int], seed: int = 2026) -> Tuple[float, float, float]:
+    import numpy as np
+
+    diff = (np.asarray(vec_a, dtype=float) - np.asarray(vec_b, dtype=float)) * 100.0
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(diff), size=(10000, len(diff)))
+    means = diff[idx].mean(axis=1)
+    return (
+        round(float(diff.mean()), 2),
+        round(float(np.percentile(means, 2.5)), 2),
+        round(float(np.percentile(means, 97.5)), 2),
+    )
 
 
 def main() -> None:
@@ -443,6 +499,29 @@ def main() -> None:
             gen_records[fut_map[fut]] = fut.result()
             if not args.offline and (i_done % 24 == 0 or i_done == len(gen_jobs)):
                 print(f"  [Step 1] {i_done}/{len(gen_jobs)} single-pass calls done", flush=True)
+
+    # Step 1b: Matched reasoning-enabled control for deepseek-flash & qwen3.8-flash (48 calls)
+    think_on_records: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    think_jobs = [(m, item) for m in ("deepseek-flash", "qwen3.8-flash") for item in bank]
+    if not args.offline:
+        print(f"[Holdout-MF] Running {len(think_jobs)} matched thinking-enabled control calls...")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        fut_th = {
+            ex.submit(
+                client.invoke,
+                m,
+                "generate_think_on",
+                item["id"],
+                _gen_prompt(item),
+                False,
+                8192,
+            ): (m, item["id"])
+            for m, item in think_jobs
+        }
+        for i_done, fut in enumerate(concurrent.futures.as_completed(fut_th), 1):
+            think_on_records[fut_th[fut]] = fut.result()
+            if not args.offline and (i_done % 24 == 0 or i_done == len(think_jobs)):
+                print(f"  [Step 1b] {i_done}/{len(think_jobs)} thinking-enabled calls done", flush=True)
 
     # ------------------------------------------------------------------
     # Step 2: Collect / Replay Reviews across (Gen x Critic) pairs
@@ -733,18 +812,67 @@ def main() -> None:
                 }
             )
 
+    # Holm adjustment across all 15 factorial post-vs-pre paired exact binomial tests
+    fac_p_adj = holm_adjust([r["paired_exact_binomial_p"] for r in factorial_rows])
+    for r, padj in zip(factorial_rows, fac_p_adj):
+        r["holm_adjusted_p"] = padj
+
+    # Matched thinking-enabled vs disabled control summary (unconfounding reasoning budget vs family)
+    thinking_control_summary = []
+    for m in ("deepseek-flash", "qwen3.8-flash"):
+        off_vec, on_vec = [], []
+        tok_off, tok_on = [], []
+        trunc_on = 0
+        micro_on = 0
+        for item in bank:
+            r_off = gen_records[(m, item["id"])]
+            r_on = think_on_records[(m, item["id"])]
+            a_off = parse_int_array(r_off["text"])
+            a_on = parse_int_array(r_on["text"])
+            ok_on, _ = holdout_zero_oracle_microcheck(item, a_on if a_on is not None else r_on["text"])
+            off_vec.append(int(a_off == item["answer"]))
+            on_vec.append(int(a_on == item["answer"]))
+            tok_off.append(r_off["total_tokens"])
+            tok_on.append(r_on["total_tokens"])
+            trunc_on += int(r_on["stop_reason"] == "max_tokens")
+            micro_on += int(ok_on)
+        wins = sum(1 for u, v in zip(off_vec, on_vec) if v == 1 and u == 0)
+        losses = sum(1 for u, v in zip(off_vec, on_vec) if v == 0 and u == 1)
+        d_pp, ci_lo, ci_hi = paired_bootstrap_pp(on_vec, off_vec)
+        thinking_control_summary.append(
+            {
+                "model": m,
+                "no_think_correct": sum(off_vec),
+                "think_on_correct": sum(on_vec),
+                "think_on_accuracy": round(sum(on_vec) / len(bank), 4),
+                "think_on_microcheck_pass": micro_on,
+                "think_on_truncations": trunc_on,
+                "no_think_mean_tokens": round(sum(tok_off) / len(tok_off), 1),
+                "think_on_mean_tokens": round(sum(tok_on) / len(tok_on), 1),
+                "wins_think_over_nothink": wins,
+                "losses_think_over_nothink": losses,
+                "delta_pp_bootstrap_95ci": [d_pp, ci_lo, ci_hi],
+                "paired_exact_binomial_p": exact_binomial_two_sided_p(wins, losses),
+            }
+        )
+    th_adj = holm_adjust([x["paired_exact_binomial_p"] for x in thinking_control_summary])
+    for x, padj in zip(thinking_control_summary, th_adj):
+        x["holm_adjusted_p"] = padj
+
     # ------------------------------------------------------------------
     # Step 6: Score Zero-Refit Out-of-Suite Routing Policies vs 3-Family Debate DAG
     #   Prompt complexity threshold frozen from CrossVerify-Live-45 (char length <= 430 -> Eco fast gate;
     #   zero parameter tuning on F01..F24!)
     # ------------------------------------------------------------------
     FROZEN_CHAR_CUTOFF_STRICT = 430
+    policy_item_correct: Dict[str, List[int]] = {}
 
     def _eval_policy(policy_name: str) -> Dict[str, Any]:
         correct = 0
         toks = []
         early_exits = 0
         early_exit_correct = 0
+        item_vec: List[int] = []
         for item in bank:
             iid = item["id"]
             if policy_name == "S4_Debate_3Family":
@@ -832,9 +960,12 @@ def main() -> None:
             else:
                 raise ValueError(policy_name)
 
-            correct += int(ans == item["answer"])
+            is_c_pol = int(ans == item["answer"])
+            correct += is_c_pol
+            item_vec.append(is_c_pol)
             toks.append(t_cost)
 
+        policy_item_correct[policy_name] = item_vec
         return {
             "policy": policy_name,
             "correct": correct,
@@ -849,6 +980,30 @@ def main() -> None:
         _eval_policy("S5_ParetoRouter_Eco_ZeroRefit"),
         _eval_policy("S5_ParetoRouter_Strict_ZeroRefit"),
     ]
+    glm_vec = [int(parse_int_array(gen_records[("glm-5.3-flash", it["id"])]["text"]) == it["answer"]) for it in bank]
+    mimo_vec = [int(parse_int_array(gen_records[("mimo-v2.6-pro", it["id"])]["text"]) == it["answer"]) for it in bank]
+    routing_contrasts = []
+    for cname, va, vb in [
+        ("Strict_vs_Debate", policy_item_correct["S5_ParetoRouter_Strict_ZeroRefit"], policy_item_correct["S4_Debate_3Family"]),
+        ("Strict_vs_GLM", policy_item_correct["S5_ParetoRouter_Strict_ZeroRefit"], glm_vec),
+        ("Strict_vs_MiMo", policy_item_correct["S5_ParetoRouter_Strict_ZeroRefit"], mimo_vec),
+        ("Eco_vs_GLM", policy_item_correct["S5_ParetoRouter_Eco_ZeroRefit"], glm_vec),
+    ]:
+        w = sum(1 for u, v in zip(va, vb) if u == 1 and v == 0)
+        l = sum(1 for u, v in zip(va, vb) if u == 0 and v == 1)
+        d_pp, clo, chi = paired_bootstrap_pp(va, vb)
+        routing_contrasts.append(
+            {
+                "contrast": cname,
+                "wins": w,
+                "losses": l,
+                "delta_pp_bootstrap_95ci": [d_pp, clo, chi],
+                "paired_exact_binomial_p": exact_binomial_two_sided_p(w, l),
+            }
+        )
+    rc_adj = holm_adjust([x["paired_exact_binomial_p"] for x in routing_contrasts])
+    for x, padj in zip(routing_contrasts, rc_adj):
+        x["holm_adjusted_p"] = padj
 
     all_cached = list(client._cache.values())
     trunc_total = sum(1 for r in all_cached if r.get("stop_reason") == "max_tokens")
@@ -862,8 +1017,10 @@ def main() -> None:
         "total_cached_calls": len(all_cached),
         "truncated_calls_max_tokens": trunc_total,
         "single_pass_5_families": single_pass_summary,
+        "thinking_enabled_vs_disabled_control": thinking_control_summary,
         "guardrail_x_critic_factorial": factorial_rows,
         "zero_refit_routing_transfer": routing_summary,
+        "routing_paired_contrasts": routing_contrasts,
     }
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
