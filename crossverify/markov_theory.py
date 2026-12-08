@@ -38,6 +38,7 @@ Key Theoretical Results
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import math
 from typing import Dict, Optional, Tuple
 
 import numpy as np
@@ -70,12 +71,16 @@ class VerificationParams:
     def __post_init__(self) -> None:
         for name in ("p0", "alpha", "beta", "q_i2c", "q_c2i"):
             val = getattr(self, name)
-            if not (0.0 <= val <= 1.0):
-                raise ValueError(f"Probability parameter '{name}' must be in [0, 1], got {val}.")
+            if isinstance(val, bool) or not math.isfinite(val) or not (0.0 <= val <= 1.0):
+                raise ValueError(
+                    f"Probability parameter '{name}' must be a finite float in [0, 1], got {val}."
+                )
         for name in ("cost_gen", "cost_ver", "cost_rep"):
             val = getattr(self, name)
-            if val < 0.0:
-                raise ValueError(f"Cost parameter '{name}' must be non-negative, got {val}.")
+            if isinstance(val, bool) or not math.isfinite(val) or val < 0.0:
+                raise ValueError(
+                    f"Cost parameter '{name}' must be a finite non-negative float, got {val}."
+                )
 
     def to_dict(self) -> Dict[str, float]:
         return asdict(self)
@@ -183,15 +188,19 @@ class MarkovVerifierChain:
         """Exact asymptotic accuracy as T -> infinity.
 
         Args:
-            early_stop: If False, computes homogeneous stationary accuracy p* = v / (u + v).
-                If True, computes exact absorbing accuracy p_inf^early via (I - Q)^{-1}.
+            early_stop: If False, computes the homogeneous stationary accuracy ``p* = v / (u + v)``.
+                Note: at the periodic-2 corner ``u = v = 1`` (eigenvalue ``-1``), ``p_T`` alternates
+                between ``p_0`` and ``1 - p_0`` without a pointwise limit; ``0.5`` is returned as
+                the unique invariant (Cesaro-mean) distribution.
+                If True, computes the exact absorbing limit ``lim_{T->inf} p_T^early``, including
+                all partially-absorbing zero-denominator boundary regimes.
         """
         p0 = self.params.p0
         if not early_stop:
             u = self.u_c_to_i
             v = self.v_i_to_c
             if u + v <= 1e-15:
-                return p0
+                return float(p0)
             return float(v / (u + v))
 
         a = self.params.alpha
@@ -200,9 +209,28 @@ class MarkovVerifierChain:
         q_ci = self.params.q_c2i
         denom = (1.0 - a) * (b + (1.0 - b) * q_ic) + a * b * q_ci
         if denom <= 1e-15:
-            # Degenerate absorbing corner (e.g., alpha=1 and beta=0: never accepts anything,
-            # falls back to homogeneous stationary state on open candidates).
-            return self.stationary_accuracy(early_stop=False)
+            # 1. Non-absorbing corner (alpha == 1, beta == 0): verifier never accepts,
+            #    so candidates remain open indefinitely -> homogeneous stationary state.
+            if a >= 1.0 - 1e-15 and b <= 1e-15:
+                return self.stationary_accuracy(early_stop=False)
+            # 2. Partially absorbing corner (alpha == 1, q_{C->I} == 0, beta > 0):
+            #    Correct state is a closed trap; incorrect candidates either absorb as
+            #    incorrect (rate beta) or recover into C (rate (1 - beta) * q_{I->C}).
+            if a >= 1.0 - 1e-15 and q_ci <= 1e-15:
+                d = b + (1.0 - b) * q_ic
+                if d > 1e-15:
+                    return float(p0 + (1.0 - p0) * ((1.0 - b) * q_ic) / d)
+                return float(p0)
+            # 3. Partially absorbing corner (beta == 0, q_{I->C} == 0, alpha < 1):
+            #    Incorrect state never recovers; correct candidates either absorb as
+            #    correct (rate 1 - alpha) or corrupt into I (rate alpha * q_{C->I}).
+            if b <= 1e-15 and q_ic <= 1e-15:
+                d = (1.0 - a) + a * q_ci
+                if d > 1e-15:
+                    return float(p0 * (1.0 - a) / d)
+                return float(p0)
+            # 4. Fully frozen degenerate boundary (zero net transition rate).
+            return float(p0)
         numer = (1.0 - a) * (p0 * b + (1.0 - b) * q_ic)
         return float(numer / denom)
 
@@ -247,12 +275,18 @@ class MarkovVerifierChain:
         if not early_stop:
             u = self.u_c_to_i
             v = self.v_i_to_c
-            if u + v <= 1e-15:
-                sum_p = T * p0
+            s = u + v
+            if s <= 1e-15:
+                sum_p = float(T) * p0
             else:
-                p_star = v / (u + v)
-                eig = 1.0 - u - v
-                sum_p = T * p_star + (p0 - p_star) * (1.0 - (eig ** T)) / (u + v)
+                p_star = v / s
+                if s < 0.5:
+                    # Numerically stable geometric sum avoiding catastrophic cancellation as s -> 0+
+                    geom_sum = -math.expm1(T * math.log1p(-s)) / s
+                else:
+                    eig = 1.0 - s
+                    geom_sum = (1.0 - (eig ** T)) / s
+                sum_p = T * p_star + (p0 - p_star) * geom_sum
             ver_calls = float(T)
             rep_calls = float(a * sum_p + (1.0 - b) * (T - sum_p))
             return ver_calls, rep_calls
@@ -361,8 +395,29 @@ def compute_phase_diagram_grid(
     Returns:
         Tuple ``(AA, BB, delta_p)`` of shape ``(len(beta_grid), len(alpha_grid))``.
     """
-    AA, BB = np.meshgrid(alpha_grid, beta_grid)
+    if T < 0:
+        raise ValueError(f"Number of verification rounds T must be >= 0, got {T}.")
+    alpha_arr = np.asarray(alpha_grid, dtype=np.float64)
+    beta_arr = np.asarray(beta_grid, dtype=np.float64)
+    if alpha_arr.size == 0 or beta_arr.size == 0:
+        raise ValueError("alpha_grid and beta_grid must be non-empty.")
+    if not (np.all(np.isfinite(alpha_arr)) and np.all((alpha_arr >= 0.0) & (alpha_arr <= 1.0))):
+        raise ValueError("All entries of alpha_grid must be finite and in [0, 1].")
+    if not (np.all(np.isfinite(beta_arr)) and np.all((beta_arr >= 0.0) & (beta_arr <= 1.0))):
+        raise ValueError("All entries of beta_grid must be finite and in [0, 1].")
+    # Validate scalar probability parameters uniformly across all T (including T == 0 and T == 1)
+    VerificationParams(
+        p0=float(p0),
+        alpha=float(alpha_arr.flat[0]),
+        beta=float(beta_arr.flat[0]),
+        q_i2c=float(q_i2c),
+        q_c2i=float(q_c2i),
+    )
+
+    AA, BB = np.meshgrid(alpha_arr, beta_arr)
     delta_p = np.zeros_like(AA, dtype=np.float64)
+    if T == 0:
+        return AA, BB, delta_p
     if T == 1:
         # Fully vectorized closed-form for T = 1
         delta_p = (1.0 - p0) * (1.0 - BB) * q_i2c - p0 * AA * q_c2i

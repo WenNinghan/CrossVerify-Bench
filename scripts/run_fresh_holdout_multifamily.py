@@ -1,21 +1,26 @@
-"""Evaluate all 5 live LLM families, 2x3 Guardrail x Critic factorials, and Zero-Refit Routing on the frozen 24-question holdout.
+"""Evaluate all 5 live LLM families, 3x2 Guardrail x Critic factorials, and routing on the frozen 24-question holdout.
 
-Resolves four methodological questions left open by the archived 45-task study while keeping
-`data/fresh_holdout.json` (`BANK_HASH = a7598623646ff8012801ee4db2d3e65f675be802ba7686ac4d7344afb28b2e3c`)
-and `results/fresh_holdout/` completely untouched:
+Evaluates `data/fresh_holdout.json` (`BANK_HASH = a7598623646ff8012801ee4db2d3e65f675be802ba7686ac4d7344afb28b2e3c`)
+without modifying `results/fresh_holdout/`:
 
 1. **Unbatched 1-Question-Per-Call Multi-Family Evaluation (`N = 24`)**:
    Evaluates `deepseek-flash`, `qwen3.8-flash`, `minimax-m3.1-flash`, `mimo-v2.6-pro`, and
    `glm-5.3-flash` via `/v1/messages` with explicit `max_tokens`, `system_hash`, and provider
    `stop_reason` (`end_turn` vs `max_tokens`) persisted in `results/fresh_holdout_multifamily/traces.jsonl`.
-2. **Unconfounded 3x2 Guardrail x Critic Factorial**:
-   Crosses Guardrail Mode (`none`, `microcheck_only`, `microcheck_plus_consensus_lock`) with
-   Critic Family (`qwen3.8-flash`, `glm-5.3-flash`) on both `deepseek-flash` and
-   `minimax-m3.1-flash` (plus `glm-5.3-flash + qwen3.8-flash`), isolating the exact separate
-   contribution of the zero-oracle structural guardrail vs. critic strength.
-3. **Zero-Refit Out-of-Suite Routing Transfer**:
-   Evaluates `ParetoRouter-Eco` and `ParetoRouter-Strict` on all 24 unseen problem instances
-   with zero threshold refitting against `3-Family Debate DAG` (`deepseek + minimax + mimo -> glm`).
+2. **Guardrail x Critic Factorial (with Explicit Anchor & Protocol-Failure Auditing)**:
+   Crosses Guardrail Mode (`none`, `microcheck_only`, `microcheck_plus_consensus`) with
+   Critic Family (`qwen3.8-flash`, `glm-5.3-flash`) across 5 `(generator, critic)` pairs (15 cells).
+   - Separates explicit `REJECT` verdicts from malformed/truncated `INVALID` protocol failures
+     (default `--invalid-policy keep_initial`, matching `scripts/run_fresh_holdout.py`).
+   - Supports symmetric `--anchor-model` configuration for future runs AND explicitly discloses the
+     archived asymmetric anchor assignment (`mimo-v2.6-pro` for `glm-5.3-flash` vs `qwen3.8-flash`
+     for `deepseek-flash`/`minimax-m3.1-flash`), paired with a full offline `symmetric_strong_anchor_ablation`
+     applying `mimo-v2.6-pro` uniformly to all 5 pairs.
+3. **Out-of-Suite Routing vs 3-Family Debate DAG**:
+   Evaluates `S4_Debate_3Family`, `S5_ParetoRouter_Eco_ZeroRefit`, and
+   `S5_ParetoRouter_Strict_ZeroRefit` (using a hand-specified 430-char prompt-length cutoff—NOT
+   fitted by Live-45, which used 5-fold CV `extract_prompt_features` quantiles—and reporting the
+   exact short-prompt `<= 430` vs long-prompt `> 430` cost split).
 
 Replay 100% offline with `--offline` (`python scripts/run_fresh_holdout_multifamily.py --offline`).
 """
@@ -23,39 +28,38 @@ Replay 100% offline with `--offline` (`python scripts/run_fresh_holdout_multifam
 from __future__ import annotations
 
 import argparse
-import ast
 import concurrent.futures
-import hashlib
 import json
-import math
 import os
-import re
-import socket
 import sys
-import threading
-import time
-import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-
-socket.setdefaulttimeout(180.0)
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from crossverify.editorial_style import (
+    exact_binomial_two_sided_p,
+    holm_adjust,
+    paired_bootstrap_pp,
+)
+from crossverify.holdout import (
+    BANK_HASH,
+    HoldoutLiveClient,
+    PROMPT_VERSION,
+    SYSTEM_HASH,
+    SYSTEM_PROMPT,
+    holdout_zero_oracle_microcheck,
+    parse_int_array,
+    parse_review_verdict,
+    stable_hash as stable_bank_hash,
+)
+
 BANK_PATH = ROOT / "data" / "fresh_holdout.json"
-BANK_HASH = "a7598623646ff8012801ee4db2d3e65f675be802ba7686ac4d7344afb28b2e3c"
 OUT_DIR = ROOT / "results" / "fresh_holdout_multifamily"
 TRACE_PATH = OUT_DIR / "traces.jsonl"
 REPORT_PATH = OUT_DIR / "benchmark.json"
-
-PROMPT_VERSION = "holdout_mf_v1"
-SYSTEM_PROMPT = (
-    "You are a precise algorithmic and mathematical reasoning engine. "
-    "Work solely from the supplied prompt and return ONLY the requested valid JSON object or array."
-)
-SYSTEM_HASH = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
 
 MODELS_5 = [
     "deepseek-flash",
@@ -66,336 +70,6 @@ MODELS_5 = [
 ]
 
 
-def stable_bank_hash(items: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(items, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-
-
-def parse_int_array(raw: str) -> Optional[List[int]]:
-    """Extract a valid JSON array of strict Python integers (excluding booleans) from model text."""
-    txt = (raw or "").strip()
-    fenced = re.findall(r"```(?:json)?\s*\n?(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
-    candidates = fenced[::-1] + [txt]
-    for cand in candidates:
-        c = cand.strip()
-        try:
-            val = json.loads(c)
-            if isinstance(val, list) and all(type(x) is int for x in val):
-                return val
-            if isinstance(val, dict) and isinstance(val.get("answer"), list):
-                arr = val["answer"]
-                if all(type(x) is int for x in arr):
-                    return arr
-        except Exception:
-            pass
-        # Fallback: find last [...] bracketed integer list
-        matches = re.findall(r"\[\s*-?\d+(?:\s*,\s*-?\d+)*\s*\]", c)
-        if matches:
-            try:
-                arr = json.loads(matches[-1])
-                if isinstance(arr, list) and all(type(x) is int for x in arr):
-                    return arr
-            except Exception:
-                continue
-    return None
-
-
-def parse_review_verdict(raw: str) -> Tuple[str, str]:
-    """Return `(verdict, reason)` where verdict is `'ACCEPT'`, `'REJECT'`, or `'INVALID'`."""
-    txt = (raw or "").strip()
-    fenced = re.findall(r"```(?:json)?\s*\n?(.*?)```", txt, flags=re.DOTALL | re.IGNORECASE)
-    for cand in fenced[::-1] + [txt]:
-        c = cand.strip()
-        for sub in ([c] + ([c[c.find("{") : c.rfind("}") + 1]] if 0 <= c.find("{") < c.rfind("}") else [])):
-            try:
-                obj = json.loads(sub)
-                if isinstance(obj, dict) and obj.get("verdict") in ("ACCEPT", "REJECT"):
-                    return str(obj["verdict"]), str(obj.get("reason") or "")
-            except Exception:
-                continue
-    up = txt.upper()
-    if '"ACCEPT"' in up and '"REJECT"' not in up:
-        return "ACCEPT", txt[:200]
-    if '"REJECT"' in up and '"ACCEPT"' not in up:
-        return "REJECT", txt[:200]
-    return "INVALID", txt[:200]
-
-
-def holdout_zero_oracle_microcheck(item: Dict[str, Any], raw_or_arr: Any) -> Tuple[bool, str]:
-    """100% Zero-Oracle Structural & Prompt-Invariant Guardrail (`item['answer']` is NEVER read!).
-
-    Checks ONLY structural properties explicitly stated in `item['prompt']` and `item['family']`:
-    schema (`list[int]`), output arity, reduced fraction (`gcd == 1`), valid ID ranges, permutation
-    invariants, and self-verifying objective sum on `record_link`.
-    """
-    arr = raw_or_arr if isinstance(raw_or_arr, list) else parse_int_array(str(raw_or_arr))
-    if arr is None or not all(type(x) is int for x in arr):
-        return False, "not_valid_json_int_array"
-
-    fam = item["family"]
-    prompt = item["prompt"]
-
-    if fam == "lfu":
-        m_cap = re.search(r"capacity-(\d+)", prompt)
-        cap = int(m_cap.group(1)) if m_cap else 3
-        if len(arr) != 1 + cap:
-            return False, f"expected_len_{1 + cap}_got_{len(arr)}"
-        if arr[0] < cap:
-            return False, "miss_count_below_capacity"
-        residents = arr[1:]
-        if residents != sorted(residents) or len(set(residents)) != len(residents):
-            return False, "resident_ids_must_be_strictly_ascending"
-    elif fam == "variable_josephus":
-        m_n = re.search(r"Players 1 through (\d+)", prompt)
-        n_pl = int(m_n.group(1)) if m_n else 13
-        if len(arr) != 3:
-            return False, f"expected_len_3_got_{len(arr)}"
-        if len(set(arr)) != 3 or any(x < 1 or x > n_pl for x in arr):
-            return False, "josephus_ids_must_be_3_distinct_players_in_1..N"
-    elif fam == "alphabetic_merge":
-        if len(arr) != 2 or arr[0] <= 0 or arr[1] < 1:
-            return False, "alphabetic_merge_requires_[positive_cost,positive_count]"
-    elif fam == "deferred_acceptance":
-        if len(arr) != 4 or any(x < 0 or x > 3 for x in arr):
-            return False, "deferred_acceptance_requires_4_ints_in_0..3"
-        nonzero = [x for x in arr if x > 0]
-        if len(nonzero) != len(set(nonzero)):
-            return False, "capacity_one_hospitals_cannot_match_multiple_residents"
-    elif fam == "isotonic_fit":
-        if len(arr) != 3 or arr[0] < 1 or arr[2] < 1:
-            return False, "isotonic_fit_requires_[levels>=1,num,den>=1]"
-        if math.gcd(abs(arr[1]), arr[2]) != 1:
-            return False, "fraction_not_reduced_to_lowest_terms"
-    elif fam in ("alternating_walk", "pooled_bayes"):
-        if len(arr) != 2 or arr[1] < 1 or arr[0] < 0 or arr[0] > arr[1]:
-            return False, "probability_fraction_requires_0<=num<=den_and_den>=1"
-        if math.gcd(arr[0], arr[1]) != 1:
-            return False, "probability_fraction_not_reduced"
-    elif fam == "viterbi":
-        m_obs = re.search(r"Observations are (\[[0-9,\s]+\])", prompt)
-        obs = ast.literal_eval(m_obs.group(1)) if m_obs else []
-        if len(arr) != len(obs) or any(x not in (0, 1) for x in arr):
-            return False, f"viterbi_requires_{len(obs)}_binary_states"
-    elif fam == "transfer_ballots":
-        if sorted(arr) != [1, 2, 3, 4]:
-            return False, "transfer_ballots_requires_permutation_of_1..4"
-    elif fam == "bitemporal_asof":
-        m_q = re.search(r"Queries:\s*(\[\([^\]]+\)\])", prompt)
-        qs = ast.literal_eval(m_q.group(1)) if m_q else [0] * 5
-        m_v = re.search(r"Versions:\s*(\[\([^\]]+\)\])", prompt)
-        vers = ast.literal_eval(m_v.group(1)) if m_v else []
-        allowed_prices = {-1} | {int(v[3]) for v in vers}
-        if len(arr) != len(qs) or any(x not in allowed_prices for x in arr):
-            return False, "bitemporal_asof_length_or_price_membership_invalid"
-    elif fam == "idempotent_ledger":
-        if len(arr) != 3 or any(x < 0 for x in arr):
-            return False, "idempotent_ledger_requires_3_nonnegative_ints"
-        if arr[1] == 0 and arr[0] != 0:
-            return False, "zero_active_payments_must_have_zero_active_amount"
-    elif fam == "record_link":
-        m_w = re.search(r"weights\s*(\[\[.*?\]\])", prompt)
-        w_mat = ast.literal_eval(m_w.group(1)) if m_w else []
-        m_dim = len(w_mat)
-        if len(arr) != 2 + m_dim or arr[1] < 1:
-            return False, f"record_link_requires_{2 + m_dim}_ints"
-        cols = arr[2:]
-        if sorted(cols) != list(range(1, m_dim + 1)):
-            return False, "chosen_columns_must_be_permutation_of_1..M"
-        claimed_sum = sum(int(w_mat[r][cols[r] - 1]) for r in range(m_dim))
-        if claimed_sum != arr[0]:
-            return False, f"reported_total_{arr[0]}_disagrees_with_assignment_weight_{claimed_sum}"
-
-    return True, "ok"
-
-
-class HoldoutLiveClient:
-    """Thread-safe `/v1/messages` client recording `max_tokens`, `system_hash`, and `stop_reason`."""
-
-    def __init__(self, api_key: str, base_url: str, trace_path: Path, offline: bool = False) -> None:
-        self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
-        self.trace_path = trace_path
-        self.offline = offline
-        self.trace_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._cache: Dict[str, Dict[str, Any]] = {}
-        if self.trace_path.exists():
-            for ln in self.trace_path.read_text(encoding="utf-8").splitlines():
-                if ln.strip():
-                    rec = json.loads(ln)
-                    self._cache[rec["call_key"]] = rec
-
-    @staticmethod
-    def _max_tok_for(model: str) -> int:
-        if model in ("deepseek-flash", "qwen3.8-flash"):
-            return 4096
-        return 8192
-
-    @staticmethod
-    def _disable_thinking_for(model: str) -> bool:
-        return model in ("deepseek-flash", "qwen3.8-flash")
-
-    @classmethod
-    def make_key(
-        cls,
-        model: str,
-        role: str,
-        item_id: str,
-        prompt: str,
-        disable_thinking_override: Optional[bool] = None,
-        max_tok_override: Optional[int] = None,
-    ) -> str:
-        max_tok = max_tok_override if max_tok_override is not None else cls._max_tok_for(model)
-        nt = int(
-            disable_thinking_override
-            if disable_thinking_override is not None
-            else cls._disable_thinking_for(model)
-        )
-        raw = f"{PROMPT_VERSION}|sys={SYSTEM_HASH}|m={model}|nt={nt}|mt={max_tok}|r={role}|id={item_id}|{prompt}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
-
-    def invoke(
-        self,
-        model: str,
-        role: str,
-        item_id: str,
-        prompt: str,
-        disable_thinking_override: Optional[bool] = None,
-        max_tok_override: Optional[int] = None,
-    ) -> Dict[str, Any]:
-        ck = self.make_key(
-            model,
-            role,
-            item_id,
-            prompt,
-            disable_thinking_override=disable_thinking_override,
-            max_tok_override=max_tok_override,
-        )
-        with self._lock:
-            hit = self._cache.get(ck)
-        if hit is not None:
-            return hit
-        if self.offline or not self.api_key:
-            raise RuntimeError(
-                f"Offline cache miss for ({model}, role={role}, item={item_id}). "
-                "Provide CROSSVERIFY_API_KEY and CROSSVERIFY_BASE_URL without --offline."
-            )
-
-        url = (
-            f"{self.base_url}/messages"
-            if self.base_url.endswith("/v1")
-            else f"{self.base_url}/v1/messages"
-        )
-        max_tok = max_tok_override if max_tok_override is not None else self._max_tok_for(model)
-        nt = (
-            disable_thinking_override
-            if disable_thinking_override is not None
-            else self._disable_thinking_for(model)
-        )
-        payload: Dict[str, Any] = {
-            "model": model,
-            "max_tokens": max_tok,
-            "temperature": 0.0,
-            "stream": True,
-            "system": SYSTEM_PROMPT,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        if nt:
-            payload["thinking"] = {"type": "disabled"}
-
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream",
-            "x-api-key": self.api_key,
-            "Authorization": f"Bearer {self.api_key}",
-            "anthropic-version": "2023-06-01",
-            "User-Agent": "CrossVerifyHoldoutMF/1.0",
-        }
-
-        last_err: Optional[Exception] = None
-        for attempt in range(5):
-            t0 = time.perf_counter()
-            try:
-                req = urllib.request.Request(
-                    url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
-                )
-                text_parts: List[str] = []
-                in_tok = 0
-                out_tok = 0
-                stop_reason = "end_turn"
-                raw_lines: List[str] = []
-                with urllib.request.urlopen(req, timeout=180.0) as resp:
-                    ctype = (resp.headers.get("Content-Type") or "").lower()
-                    if "text/event-stream" not in ctype:
-                        body = json.loads(resp.read().decode("utf-8"))
-                        text_parts.append(
-                            "".join(
-                                b.get("text", "")
-                                for b in body.get("content", [])
-                                if b.get("type") == "text"
-                            )
-                        )
-                        usage = body.get("usage", {})
-                        in_tok = int(usage.get("input_tokens", 0))
-                        out_tok = int(usage.get("output_tokens", 0))
-                        stop_reason = str(body.get("stop_reason") or "end_turn")
-                    else:
-                        for raw_ln in resp:
-                            ln = raw_ln.decode("utf-8", errors="replace").strip()
-                            if not ln.startswith("data:"):
-                                continue
-                            data_str = ln[5:].strip()
-                            if not data_str or data_str == "[DONE]":
-                                continue
-                            raw_lines.append(data_str)
-                            ev = json.loads(data_str)
-                            etype = ev.get("type", "")
-                            if etype == "message_start":
-                                u = (ev.get("message") or {}).get("usage") or {}
-                                in_tok = max(in_tok, int(u.get("input_tokens", 0)))
-                                out_tok = max(out_tok, int(u.get("output_tokens", 0)))
-                            elif etype == "content_block_delta":
-                                delta = ev.get("delta") or {}
-                                if delta.get("type") == "text_delta":
-                                    text_parts.append(delta.get("text", ""))
-                            elif etype == "message_delta":
-                                d = ev.get("delta") or {}
-                                if d.get("stop_reason"):
-                                    stop_reason = str(d["stop_reason"])
-                                u = ev.get("usage") or {}
-                                in_tok = max(in_tok, int(u.get("input_tokens", in_tok)))
-                                out_tok = max(out_tok, int(u.get("output_tokens", out_tok)))
-                lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                text = "".join(text_parts).strip()
-                rec = {
-                    "call_key": ck,
-                    "prompt_version": PROMPT_VERSION,
-                    "system_hash": SYSTEM_HASH,
-                    "item_id": item_id,
-                    "role": role,
-                    "model": model,
-                    "thinking_disabled": bool(nt),
-                    "max_tokens": max_tok,
-                    "stop_reason": stop_reason,
-                    "input_tokens": in_tok,
-                    "output_tokens": out_tok,
-                    "total_tokens": max(1, in_tok + out_tok),
-                    "latency_ms": lat_ms,
-                    "text": text,
-                }
-                with self._lock:
-                    self._cache[ck] = rec
-                    with self.trace_path.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                return rec
-            except Exception as exc:
-                last_err = exc
-                print(f"    [retry {attempt + 1}/5] ({model}, {role}, {item_id}): {type(exc).__name__}: {exc}", flush=True)
-                time.sleep(2.0 * (attempt + 1))
-        raise RuntimeError(f"Failed live call ({model}, {role}, {item_id}): {last_err}")
-
-
 def _gen_prompt(item: Dict[str, Any]) -> str:
     return (
         f"Question ({item['id']}):\n{item['prompt']}\n\n"
@@ -403,8 +77,21 @@ def _gen_prompt(item: Dict[str, Any]) -> str:
     )
 
 
-def _rev_prompt(item: Dict[str, Any], cand_str: str, micro_note: str = "") -> str:
+def _rev_prompt(
+    item: Dict[str, Any],
+    cand_str: str,
+    micro_note: str = "",
+    reasoning_first: bool = False,
+) -> str:
     extra = f"\nDeterministic schema check note: {micro_note}\n" if micro_note else ""
+    if reasoning_first:
+        return (
+            f"Question ({item['id']}):\n{item['prompt']}\n\n"
+            f"Proposed Answer:\n{cand_str}\n{extra}\n"
+            "First independently verify every step, boundary rule, tie-breaker, and fraction reduction, "
+            "then give your verdict.\n"
+            'Return ONLY a JSON object `{"reason": "concise specific mathematical check", "verdict": "ACCEPT" | "REJECT"}`.'
+        )
     return (
         f"Question ({item['id']}):\n{item['prompt']}\n\n"
         f"Proposed Answer:\n{cand_str}\n{extra}\n"
@@ -426,7 +113,10 @@ def _rep_prompt(item: Dict[str, Any], prev_str: str, critique: str) -> str:
 def _debate_judge_prompt(
     item: Dict[str, Any], cands: List[Tuple[str, str, bool, str]]
 ) -> str:
-    lines = [f"Question ({item['id']}):\n{item['prompt']}\n", "Candidate Solutions from 3 Independent Models:"]
+    lines = [
+        f"Question ({item['id']}):\n{item['prompt']}\n",
+        "Candidate Solutions from 3 Independent Models:",
+    ]
     for idx, (m_name, ans_s, ok_m, reason_m) in enumerate(cands, start=1):
         lines.append(f"  Candidate {idx} ({m_name}): {ans_s}  [structural_check={ok_m}: {reason_m}]")
     lines.append(
@@ -435,43 +125,42 @@ def _debate_judge_prompt(
     return "\n".join(lines)
 
 
-def exact_binomial_two_sided_p(wins: int, losses: int) -> float:
-    n = wins + losses
-    if n == 0:
-        return 1.0
-    k = min(wins, losses)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2 ** n)
-    return round(min(1.0, 2.0 * tail), 6)
+def resolve_consensus_anchor(generator_model: str, anchor_mode: str) -> str:
+    """Resolve the cross-family consensus anchor model for a generator.
 
-
-def holm_adjust(p_vals: List[float]) -> List[float]:
-    m = len(p_vals)
-    order = sorted(range(m), key=lambda i: p_vals[i])
-    adj = [1.0] * m
-    running = 0.0
-    for rank, idx in enumerate(order):
-        running = max(running, min(1.0, p_vals[idx] * (m - rank)))
-        adj[idx] = round(running, 6)
-    return adj
-
-
-def paired_bootstrap_pp(vec_a: List[int], vec_b: List[int], seed: int = 2026) -> Tuple[float, float, float]:
-    import numpy as np
-
-    diff = (np.asarray(vec_a, dtype=float) - np.asarray(vec_b, dtype=float)) * 100.0
-    rng = np.random.default_rng(seed)
-    idx = rng.integers(0, len(diff), size=(10000, len(diff)))
-    means = diff[idx].mean(axis=1)
-    return (
-        round(float(diff.mean()), 2),
-        round(float(np.percentile(means, 2.5)), 2),
-        round(float(np.percentile(means, 97.5)), 2),
-    )
+    - When ``anchor_mode == 'archived'``: reproduces the archived Holdout-24 assignment
+      (``mimo-v2.6-pro`` for ``glm-5.3-flash`` / ``qwen3.8-flash``, and ``qwen3.8-flash``
+      for ``deepseek-flash`` / ``minimax-m3.1-flash``). This asymmetry is explicitly recorded
+      in every output row and contrasted against a uniform strong-anchor ablation.
+    - When ``anchor_mode`` is a specific model name (e.g., ``'mimo-v2.6-pro'``): uses that
+      exact anchor symmetrically for all generators (falling back to ``'glm-5.3-flash'``
+      only if ``generator_model == anchor_mode`` so the anchor remains cross-family).
+    """
+    if anchor_mode == "archived":
+        return "mimo-v2.6-pro" if generator_model in ("qwen3.8-flash", "glm-5.3-flash") else "qwen3.8-flash"
+    if anchor_mode == generator_model:
+        return "glm-5.3-flash" if anchor_mode != "glm-5.3-flash" else "mimo-v2.6-pro"
+    return anchor_mode
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--offline", action="store_true", help="Score strictly from saved traces without API calls.")
+    ap.add_argument(
+        "--anchor-model",
+        default="archived",
+        choices=["archived", *MODELS_5],
+        help="Consensus anchor assignment: 'archived' (asymmetric historical design) or a symmetric model ID (e.g., mimo-v2.6-pro).",
+    )
+    ap.add_argument(
+        "--invalid-policy",
+        default="keep_initial",
+        choices=["keep_initial", "treat_as_reject"],
+        help="How to handle INVALID (malformed/empty/truncated) review verdicts. Default 'keep_initial' matches scripts/run_fresh_holdout.py.",
+    )
+    ap.add_argument("--reasoning-first", action="store_true", help="Use reason-before-verdict review prompt for new live calls.")
+    ap.add_argument("--dry-run", action="store_true", help="Compute and print summary without writing benchmark.json.")
+    ap.add_argument("--output-dir", type=Path, default=None, help="Optional directory to write benchmark.json.")
     args = ap.parse_args()
 
     bank = json.loads(BANK_PATH.read_text(encoding="utf-8"))
@@ -524,9 +213,9 @@ def main() -> None:
                 print(f"  [Step 1b] {i_done}/{len(think_jobs)} thinking-enabled calls done", flush=True)
 
     # ------------------------------------------------------------------
-    # Step 2: Collect / Replay Reviews across (Gen x Critic) pairs
-    #   Generators: deepseek-flash, minimax-m3.1-flash (both critics: qwen3.8-flash, glm-5.3-flash)
-    #               + glm-5.3-flash reviewed by qwen3.8-flash (high-p0 harm probe!)
+    # Step 2: Collect / Replay Reviews across 5 (Gen x Critic) pairs
+    #   Note: glm-5.3-flash was evaluated only against critic qwen3.8-flash (not glm self-critic),
+    #   forming 5 generator x critic pairs x 3 guardrail modes = 15 factorial cells.
     # ------------------------------------------------------------------
     gen_critic_pairs = [
         ("deepseek-flash", "qwen3.8-flash"),
@@ -555,7 +244,7 @@ def main() -> None:
                 c_mod,
                 f"review_of_{g_mod}",
                 item["id"],
-                _rev_prompt(item, cand_s),
+                _rev_prompt(item, cand_s, reasoning_first=args.reasoning_first),
             ): (g_mod, c_mod, item["id"])
             for g_mod, c_mod, item, cand_s in rev_jobs
         }
@@ -565,7 +254,7 @@ def main() -> None:
                 print(f"  [Step 2] {i_done}/{len(rev_jobs)} critic calls done", flush=True)
 
     # ------------------------------------------------------------------
-    # Step 3: Collect / Replay Conditional Repairs (both LLM-critique repairs AND microcheck-fail repairs)
+    # Step 3: Collect / Replay Conditional Repairs (LLM-critique + microcheck-fail)
     # ------------------------------------------------------------------
     rep_llm_records: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     rep_micro_records: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -589,14 +278,17 @@ def main() -> None:
             iid = item["id"]
             rv = rev_records[(g_mod, c_mod, iid)]
             verd, reason = parse_review_verdict(rv["text"])
-            if verd != "ACCEPT":
+            needs_repair = (verd == "REJECT") or (
+                args.invalid_policy == "treat_as_reject" and verd == "INVALID"
+            )
+            if needs_repair:
                 g_rec = gen_records[(g_mod, iid)]
                 arr0 = parse_int_array(g_rec["text"])
                 cand_s = json.dumps(arr0) if arr0 is not None else g_rec["text"][:240]
                 crit_msg = reason if reason else rv["text"][:300]
                 rep_jobs_llm.append((g_mod, c_mod, item, cand_s, crit_msg))
 
-    # Also collect 3-family Debate Judge calls (on items where the 3 proposers do not all agree!)
+    # 3-family Debate Judge calls (on items where the 3 proposers do not all agree)
     debate_judge_records: Dict[str, Dict[str, Any]] = {}
     debate_jobs = []
     debate_proposers = ("deepseek-flash", "minimax-m3.1-flash", "mimo-v2.6-pro")
@@ -615,6 +307,21 @@ def main() -> None:
         if not (len(valid_tuples) == 3 and len(set(valid_tuples)) == 1):
             debate_jobs.append((item, cands_info))
 
+    def _invoke_repair_llm(
+        g_mod: str, c_mod: str, item: Dict[str, Any], cs: str, crit: str
+    ) -> Dict[str, Any]:
+        role = f"repair_from_{c_mod}"
+        prompt = _rep_prompt(item, cs, crit)
+        try:
+            return client.invoke(g_mod, role, item["id"], prompt)
+        except RuntimeError:
+            if args.offline:
+                # Archived F18 repair trace used raw review prefix before structured reason extraction
+                archived = client.lookup_archived_triple(g_mod, role, item["id"])
+                if archived is not None:
+                    return archived
+            raise
+
     if not args.offline:
         print(
             f"[Holdout-MF] Running {len(rep_jobs_micro)} micro-repairs, "
@@ -628,13 +335,7 @@ def main() -> None:
             for g_mod, item, cs, crit in rep_jobs_micro
         }
         f_llm = {
-            ex.submit(
-                client.invoke,
-                g_mod,
-                f"repair_from_{c_mod}",
-                item["id"],
-                _rep_prompt(item, cs, crit),
-            ): (g_mod, c_mod, item["id"])
+            ex.submit(_invoke_repair_llm, g_mod, c_mod, item, cs, crit): (g_mod, c_mod, item["id"])
             for g_mod, c_mod, item, cs, crit in rep_jobs_llm
         }
         f_deb = {
@@ -658,23 +359,27 @@ def main() -> None:
     # Step 4: Score Single-Pass Baselines (5 Model Families)
     # ------------------------------------------------------------------
     single_pass_summary = []
+    single_pass_vecs: Dict[str, List[int]] = {}
     for m in MODELS_5:
         correct = 0
         micro_pass = 0
         toks = []
         trunc = 0
         by_dom = {"algorithm": 0, "quantitative": 0, "records": 0}
+        vec_m: List[int] = []
         for item in bank:
             rec = gen_records[(m, item["id"])]
             arr = parse_int_array(rec["text"])
             ok_m, _ = holdout_zero_oracle_microcheck(item, arr if arr is not None else rec["text"])
             is_c = arr == item["answer"]
+            vec_m.append(int(is_c))
             correct += int(is_c)
             micro_pass += int(ok_m)
             if is_c:
                 by_dom[item["domain"]] += 1
             toks.append(rec["total_tokens"])
             trunc += int(rec["stop_reason"] == "max_tokens")
+        single_pass_vecs[m] = vec_m
         single_pass_summary.append(
             {
                 "model": m,
@@ -689,136 +394,172 @@ def main() -> None:
         )
 
     # ------------------------------------------------------------------
-    # Step 5: Score Full 3 x 2 Guardrail x Critic Factorial
+    # Step 5: Score Full 15-Cell Guardrail x Critic Factorial
     #   Guardrail modes:
-    #     - "none": Critic always reviews initial answer; if rejected, accept repair unconditionally.
+    #     - "none": Critic reviews initial answer; explicit REJECT triggers repair unconditionally
+    #       (INVALID retains initial answer under default 'keep_initial' policy).
     #     - "microcheck_only": Pre-filter invalid schema/invariant (0 critic tokens) + revert repair if
     #       repair violates zero-oracle structural microcheck.
-    #     - "microcheck_plus_consensus": Same + if initial answer passes microcheck AND agrees identically
-    #       with an independent fast cross-family check (`qwen3.8-flash` for deepseek/glm, or `deepseek-flash`
-    #       / `mimo-v2.6-pro` for minimax), lock the consensus-verified answer without risking false-reject corruption.
+    #     - "microcheck_plus_consensus": Same + if initial answer passes microcheck AND agrees
+    #       identically with `anchor_mod = resolve_consensus_anchor(g_mod, anchor_mode)`, lock the
+    #       answer without invoking the critic.
+    #       NOTE: In `anchor_mode == 'archived'`, `anchor_mod` is `mimo-v2.6-pro` (21/24, thinking on)
+    #       for `glm-5.3-flash` and `qwen3.8-flash` (0/24, thinking off) for `deepseek-flash` and
+    #       `minimax-m3.1-flash`. Every row explicitly records `consensus_anchor_model` and lock counts,
+    #       and `symmetric_strong_anchor_ablation` evaluates uniform `mimo-v2.6-pro` across all 5 pairs.
     # ------------------------------------------------------------------
-    factorial_rows = []
-    for g_mod, c_mod in gen_critic_pairs:
-        anchor_mod = "mimo-v2.6-pro" if g_mod in ("qwen3.8-flash", "glm-5.3-flash") else "qwen3.8-flash"
-        for guard_mode in ("none", "microcheck_only", "microcheck_plus_consensus"):
-            # Skip redundant consensus mode when critic == anchor_mod and guard_mode == consensus? Keep all 3 for full grid!
-            c_before = c_after = fixed = broken = false_rej = init_c_total = init_i_total = 0
-            false_acc = 0
-            tok_list = []
-            verdict_parse_ok = 0
-            verdict_calls = 0
+    def _score_factorial(
+        anchor_mode: str,
+        guard_modes: Tuple[str, ...] = ("none", "microcheck_only", "microcheck_plus_consensus"),
+    ) -> Tuple[List[Dict[str, Any]], Dict[Tuple[str, str, str], List[int]]]:
+        rows: List[Dict[str, Any]] = []
+        vecs: Dict[Tuple[str, str, str], List[int]] = {}
+        for g_mod, c_mod in gen_critic_pairs:
+            anchor_mod = resolve_consensus_anchor(g_mod, anchor_mode)
+            for guard_mode in guard_modes:
+                c_before = c_after = fixed = broken = 0
+                explicit_false_rej = invalid_tot = invalid_on_c = invalid_on_i = 0
+                init_c_total = init_i_total = false_acc = 0
+                locks = locks_correct = locks_wrong = 0
+                verdict_parse_ok = verdict_calls = 0
+                tok_list: List[float] = []
+                after_vec: List[int] = []
 
-            for item in bank:
-                iid = item["id"]
-                g_rec = gen_records[(g_mod, iid)]
-                arr0 = parse_int_array(g_rec["text"])
-                was_c = arr0 == item["answer"]
-                c_before += int(was_c)
-                if was_c:
-                    init_c_total += 1
-                else:
-                    init_i_total += 1
-
-                tot_tok = g_rec["total_tokens"]
-                ok0, _ = holdout_zero_oracle_microcheck(item, arr0 if arr0 is not None else g_rec["text"])
-
-                if guard_mode in ("microcheck_only", "microcheck_plus_consensus") and not ok0:
-                    # Caught deterministically by zero-oracle structural guardrail (0 critic tokens!)
-                    rep_m = rep_micro_records[(g_mod, iid)]
-                    tot_tok += rep_m["total_tokens"]
-                    arr_final = parse_int_array(rep_m["text"])
-                elif guard_mode == "microcheck_plus_consensus":
-                    anc_rec = gen_records[(anchor_mod, iid)]
-                    tot_tok += anc_rec["total_tokens"]
-                    arr_anc = parse_int_array(anc_rec["text"])
-                    ok_anc, _ = holdout_zero_oracle_microcheck(item, arr_anc if arr_anc is not None else anc_rec["text"])
-                    if ok0 and ok_anc and arr0 == arr_anc:
-                        # Zero-oracle cross-family consensus + structural invariant lock!
-                        arr_final = arr0
+                for item in bank:
+                    iid = item["id"]
+                    g_rec = gen_records[(g_mod, iid)]
+                    arr0 = parse_int_array(g_rec["text"])
+                    was_c = arr0 == item["answer"]
+                    c_before += int(was_c)
+                    if was_c:
+                        init_c_total += 1
                     else:
-                        rv = rev_records[(g_mod, c_mod, iid)]
-                        tot_tok += rv["total_tokens"]
-                        verdict_calls += 1
-                        verd, _ = parse_review_verdict(rv["text"])
-                        if verd in ("ACCEPT", "REJECT"):
-                            verdict_parse_ok += 1
-                        if verd == "ACCEPT":
-                            if not was_c:
-                                false_acc += 1
-                            arr_final = arr0
-                        else:
-                            if was_c:
-                                false_rej += 1
-                            rep_l = rep_llm_records[(g_mod, c_mod, iid)]
-                            tot_tok += rep_l["total_tokens"]
-                            arr_rep = parse_int_array(rep_l["text"])
-                            ok_rep, _ = holdout_zero_oracle_microcheck(
-                                item, arr_rep if arr_rep is not None else rep_l["text"]
-                            )
-                            arr_final = arr_rep if ok_rep else arr0
-                else:
-                    # "none" or "microcheck_only" when ok0 == True
-                    rv = rev_records[(g_mod, c_mod, iid)]
-                    tot_tok += rv["total_tokens"]
-                    verdict_calls += 1
-                    verd, _ = parse_review_verdict(rv["text"])
-                    if verd in ("ACCEPT", "REJECT"):
-                        verdict_parse_ok += 1
-                    if verd == "ACCEPT":
-                        if not was_c:
-                            false_acc += 1
-                        arr_final = arr0
+                        init_i_total += 1
+
+                    tot_tok = g_rec["total_tokens"]
+                    ok0, _ = holdout_zero_oracle_microcheck(item, arr0 if arr0 is not None else g_rec["text"])
+
+                    if guard_mode in ("microcheck_only", "microcheck_plus_consensus") and not ok0:
+                        rep_m = rep_micro_records[(g_mod, iid)]
+                        tot_tok += rep_m["total_tokens"]
+                        arr_final = parse_int_array(rep_m["text"])
                     else:
-                        if was_c:
-                            false_rej += 1
-                        rep_l = rep_llm_records[(g_mod, c_mod, iid)]
-                        tot_tok += rep_l["total_tokens"]
-                        arr_rep = parse_int_array(rep_l["text"])
-                        if guard_mode == "microcheck_only":
-                            ok_rep, _ = holdout_zero_oracle_microcheck(
-                                item, arr_rep if arr_rep is not None else rep_l["text"]
+                        locked = False
+                        if guard_mode == "microcheck_plus_consensus":
+                            anc_rec = gen_records[(anchor_mod, iid)]
+                            tot_tok += anc_rec["total_tokens"]
+                            arr_anc = parse_int_array(anc_rec["text"])
+                            ok_anc, _ = holdout_zero_oracle_microcheck(
+                                item, arr_anc if arr_anc is not None else anc_rec["text"]
                             )
-                            arr_final = arr_rep if ok_rep else arr0
-                        else:
-                            arr_final = arr_rep
+                            if ok0 and ok_anc and arr0 == arr_anc:
+                                arr_final = arr0
+                                locked = True
+                                locks += 1
+                                if was_c:
+                                    locks_correct += 1
+                                else:
+                                    locks_wrong += 1
 
-                now_c = arr_final == item["answer"]
-                c_after += int(now_c)
-                if (not was_c) and now_c:
-                    fixed += 1
-                elif was_c and (not now_c):
-                    broken += 1
-                tok_list.append(tot_tok)
+                        if not locked:
+                            rv = rev_records[(g_mod, c_mod, iid)]
+                            tot_tok += rv["total_tokens"]
+                            verdict_calls += 1
+                            verd, _ = parse_review_verdict(rv["text"])
+                            if verd in ("ACCEPT", "REJECT"):
+                                verdict_parse_ok += 1
 
-            factorial_rows.append(
-                {
-                    "generator": g_mod,
-                    "critic": c_mod,
-                    "guardrail": guard_mode,
-                    "correct_before": c_before,
-                    "correct_after": c_after,
-                    "delta_correct": c_after - c_before,
-                    "accuracy_before": round(c_before / len(bank), 4),
-                    "accuracy_after": round(c_after / len(bank), 4),
-                    "fixed_wrong_to_right": fixed,
-                    "broken_right_to_wrong": broken,
-                    "paired_exact_binomial_p": exact_binomial_two_sided_p(fixed, broken),
-                    "false_rejections_of_correct": f"{false_rej}/{init_c_total}",
-                    "alpha_hat": round(false_rej / max(1, init_c_total), 4),
-                    "beta_hat": round(false_acc / max(1, init_i_total), 4),
-                    "valid_verdict_json": f"{verdict_parse_ok}/{verdict_calls}",
-                    "mean_tokens": round(sum(tok_list) / len(tok_list), 1),
-                }
-            )
+                            if verd == "ACCEPT":
+                                if not was_c:
+                                    false_acc += 1
+                                arr_final = arr0
+                            elif verd == "REJECT":
+                                if was_c:
+                                    explicit_false_rej += 1
+                                rep_l = rep_llm_records[(g_mod, c_mod, iid)]
+                                tot_tok += rep_l["total_tokens"]
+                                arr_rep = parse_int_array(rep_l["text"])
+                                if guard_mode in ("microcheck_only", "microcheck_plus_consensus"):
+                                    ok_rep, _ = holdout_zero_oracle_microcheck(
+                                        item, arr_rep if arr_rep is not None else rep_l["text"]
+                                    )
+                                    arr_final = arr_rep if ok_rep else arr0
+                                else:
+                                    arr_final = arr_rep
+                            else:
+                                # INVALID protocol failure (empty/truncated/malformed JSON)
+                                invalid_tot += 1
+                                if was_c:
+                                    invalid_on_c += 1
+                                else:
+                                    invalid_on_i += 1
+                                if args.invalid_policy == "treat_as_reject":
+                                    rep_l = rep_llm_records[(g_mod, c_mod, iid)]
+                                    tot_tok += rep_l["total_tokens"]
+                                    arr_rep = parse_int_array(rep_l["text"])
+                                    if guard_mode in ("microcheck_only", "microcheck_plus_consensus"):
+                                        ok_rep, _ = holdout_zero_oracle_microcheck(
+                                            item, arr_rep if arr_rep is not None else rep_l["text"]
+                                        )
+                                        arr_final = arr_rep if ok_rep else arr0
+                                    else:
+                                        arr_final = arr_rep
+                                else:
+                                    arr_final = arr0
 
-    # Holm adjustment across all 15 factorial post-vs-pre paired exact binomial tests
-    fac_p_adj = holm_adjust([r["paired_exact_binomial_p"] for r in factorial_rows])
-    for r, padj in zip(factorial_rows, fac_p_adj):
-        r["holm_adjusted_p"] = padj
+                    now_c = arr_final == item["answer"]
+                    after_vec.append(int(now_c))
+                    c_after += int(now_c)
+                    if (not was_c) and now_c:
+                        fixed += 1
+                    elif was_c and (not now_c):
+                        broken += 1
+                    tok_list.append(tot_tok)
+
+                vecs[(g_mod, c_mod, guard_mode)] = after_vec
+                d_pp, ci_lo, ci_hi = paired_bootstrap_pp(after_vec, single_pass_vecs[g_mod], seed=2026)
+                rows.append(
+                    {
+                        "generator": g_mod,
+                        "critic": c_mod,
+                        "guardrail": guard_mode,
+                        "consensus_anchor_model": anchor_mod if guard_mode == "microcheck_plus_consensus" else None,
+                        "consensus_locks": locks,
+                        "consensus_locks_correct": locks_correct,
+                        "consensus_locks_wrong": locks_wrong,
+                        "correct_before": c_before,
+                        "correct_after": c_after,
+                        "delta_correct": c_after - c_before,
+                        "accuracy_before": round(c_before / len(bank), 4),
+                        "accuracy_after": round(c_after / len(bank), 4),
+                        "delta_pp_bootstrap_95ci": [d_pp, ci_lo, ci_hi],
+                        "fixed_wrong_to_right": fixed,
+                        "broken_right_to_wrong": broken,
+                        "paired_exact_binomial_p": exact_binomial_two_sided_p(fixed, broken),
+                        "explicit_false_rejections_of_correct": f"{explicit_false_rej}/{init_c_total}",
+                        "false_rejections_of_correct": f"{explicit_false_rej}/{init_c_total}",
+                        "invalid_protocol_reviews": f"{invalid_tot}/{verdict_calls}",
+                        "invalid_reviews_on_correct": invalid_on_c,
+                        "invalid_reviews_on_incorrect": invalid_on_i,
+                        "alpha_hat": round(explicit_false_rej / max(1, init_c_total), 4),
+                        "beta_hat": round(false_acc / max(1, init_i_total), 4),
+                        "valid_verdict_json": f"{verdict_parse_ok}/{verdict_calls}",
+                        "mean_tokens": round(sum(tok_list) / len(tok_list), 1),
+                    }
+                )
+        p_adj_list = holm_adjust([r["paired_exact_binomial_p"] for r in rows])
+        for r, padj in zip(rows, p_adj_list):
+            r["holm_adjusted_p"] = padj
+        return rows, vecs
+
+    factorial_rows, factorial_vecs = _score_factorial(args.anchor_model)
+    symmetric_strong_ablation, _ = _score_factorial(
+        "mimo-v2.6-pro", guard_modes=("microcheck_plus_consensus",)
+    )
 
     # Matched thinking-enabled vs disabled control summary (unconfounding reasoning budget vs family)
     thinking_control_summary = []
+    think_on_vecs: Dict[str, List[int]] = {}
     for m in ("deepseek-flash", "qwen3.8-flash"):
         off_vec, on_vec = [], []
         tok_off, tok_on = [], []
@@ -836,9 +577,10 @@ def main() -> None:
             tok_on.append(r_on["total_tokens"])
             trunc_on += int(r_on["stop_reason"] == "max_tokens")
             micro_on += int(ok_on)
+        think_on_vecs[m] = on_vec
         wins = sum(1 for u, v in zip(off_vec, on_vec) if v == 1 and u == 0)
         losses = sum(1 for u, v in zip(off_vec, on_vec) if v == 0 and u == 1)
-        d_pp, ci_lo, ci_hi = paired_bootstrap_pp(on_vec, off_vec)
+        d_pp, ci_lo, ci_hi = paired_bootstrap_pp(on_vec, off_vec, seed=2026)
         thinking_control_summary.append(
             {
                 "model": m,
@@ -860,12 +602,20 @@ def main() -> None:
         x["holm_adjusted_p"] = padj
 
     # ------------------------------------------------------------------
-    # Step 6: Score Zero-Refit Out-of-Suite Routing Policies vs 3-Family Debate DAG
-    #   Prompt complexity threshold frozen from CrossVerify-Live-45 (char length <= 430 -> Eco fast gate;
-    #   zero parameter tuning on F01..F24!)
+    # Step 6: Out-of-Suite Heuristic Routing Policies vs 3-Family Debate DAG
+    #   NOTE: `HEURISTIC_CHAR_CUTOFF_STRICT = 430` is a hand-specified character-length cutoff
+    #   (NOT fitted or exported by Live-45, which used 5-fold CV `extract_prompt_features`
+    #   quantiles 0.65 / 0.80 / 0.88). Moreover, `S5_ParetoRouter_Eco_ZeroRefit` does NOT use
+    #   this cutoff, and on `S5_ParetoRouter_Strict_ZeroRefit` the `len <= 430` short-prompt path
+    #   exhibits a 3.7x cost inversion because non-thinking `qwen3.8-flash` gets 0/24.
+    #   Both paths are transparently decomposed in `strict_router_length_split`.
     # ------------------------------------------------------------------
-    FROZEN_CHAR_CUTOFF_STRICT = 430
+    HEURISTIC_CHAR_CUTOFF_STRICT = 430
     policy_item_correct: Dict[str, List[int]] = {}
+    strict_split: Dict[str, Dict[str, Any]] = {
+        "short_le_430": {"n": 0, "correct": 0, "early_exits": 0, "early_exit_correct": 0, "tokens": []},
+        "long_gt_430": {"n": 0, "correct": 0, "early_exits": 0, "early_exit_correct": 0, "tokens": []},
+    }
 
     def _eval_policy(policy_name: str) -> Dict[str, Any]:
         correct = 0
@@ -893,7 +643,6 @@ def main() -> None:
                     t_cost += rj["total_tokens"]
                     ans = parse_int_array(rj["text"])
             elif policy_name == "S5_ParetoRouter_Eco_ZeroRefit":
-                # Fast cross-family gate: deepseek-flash + qwen3.8-flash; if microcheck + exact consensus -> exit!
                 r1 = gen_records[("deepseek-flash", iid)]
                 r2 = gen_records[("qwen3.8-flash", iid)]
                 t_cost = r1["total_tokens"] + r2["total_tokens"]
@@ -912,9 +661,11 @@ def main() -> None:
                     ok3, _ = holdout_zero_oracle_microcheck(item, a3 if a3 is not None else r3["text"])
                     ans = a3 if ok3 else (a2 if ok2 else a1)
             elif policy_name == "S5_ParetoRouter_Strict_ZeroRefit":
-                # Frozen prompt-length gate from Live-45: short prompts try fast consensus first;
-                # complex prompts or disagreements escalate to GLM + MiMo majority/microcheck vote.
-                if len(item["prompt"]) <= FROZEN_CHAR_CUTOFF_STRICT:
+                is_short = len(item["prompt"]) <= HEURISTIC_CHAR_CUTOFF_STRICT
+                bucket = strict_split["short_le_430" if is_short else "long_gt_430"]
+                bucket["n"] += 1
+                exited_early = False
+                if is_short:
                     r1 = gen_records[("qwen3.8-flash", iid)]
                     r2 = gen_records[("minimax-m3.1-flash", iid)]
                     t_cost = r1["total_tokens"] + r2["total_tokens"]
@@ -924,8 +675,7 @@ def main() -> None:
                     ok2, _ = holdout_zero_oracle_microcheck(item, a2 if a2 is not None else r2["text"])
                     if ok1 and ok2 and a1 == a2:
                         ans = a1
-                        early_exits += 1
-                        early_exit_correct += int(ans == item["answer"])
+                        exited_early = True
                     else:
                         r_glm = gen_records[("glm-5.3-flash", iid)]
                         r_mimo = gen_records[("mimo-v2.6-pro", iid)]
@@ -936,7 +686,6 @@ def main() -> None:
                             okx, _ = holdout_zero_oracle_microcheck(item, ax if ax is not None else rx["text"])
                             if ax is not None and okx:
                                 cands.append(tuple(ax))
-                        # Majority vote with GLM priority on tie
                         ans = list(max(dict.fromkeys(cands), key=cands.count)) if cands else parse_int_array(r_glm["text"])
                 else:
                     r_glm = gen_records[("glm-5.3-flash", iid)]
@@ -948,8 +697,7 @@ def main() -> None:
                     ok_m, _ = holdout_zero_oracle_microcheck(item, a_m if a_m is not None else r_mimo["text"])
                     if ok_g and ok_m and a_g == a_m:
                         ans = a_g
-                        early_exits += 1
-                        early_exit_correct += int(ans == item["answer"])
+                        exited_early = True
                     else:
                         r_mm = gen_records[("minimax-m3.1-flash", iid)]
                         t_cost += r_mm["total_tokens"]
@@ -957,6 +705,15 @@ def main() -> None:
                         ok_mm, _ = holdout_zero_oracle_microcheck(item, a_mm if a_mm is not None else r_mm["text"])
                         cands = [tuple(a) for a, ok in ((a_g, ok_g), (a_m, ok_m), (a_mm, ok_mm)) if a is not None and ok]
                         ans = list(max(dict.fromkeys(cands), key=cands.count)) if cands else a_g
+
+                is_c_here = int(ans == item["answer"])
+                bucket["correct"] += is_c_here
+                bucket["tokens"].append(t_cost)
+                if exited_early:
+                    early_exits += 1
+                    early_exit_correct += is_c_here
+                    bucket["early_exits"] += 1
+                    bucket["early_exit_correct"] += is_c_here
             else:
                 raise ValueError(policy_name)
 
@@ -980,8 +737,19 @@ def main() -> None:
         _eval_policy("S5_ParetoRouter_Eco_ZeroRefit"),
         _eval_policy("S5_ParetoRouter_Strict_ZeroRefit"),
     ]
-    glm_vec = [int(parse_int_array(gen_records[("glm-5.3-flash", it["id"])]["text"]) == it["answer"]) for it in bank]
-    mimo_vec = [int(parse_int_array(gen_records[("mimo-v2.6-pro", it["id"])]["text"]) == it["answer"]) for it in bank]
+    strict_split_summary = {
+        k: {
+            "n_items": v["n"],
+            "correct": v["correct"],
+            "early_exits": v["early_exits"],
+            "early_exit_correct": v["early_exit_correct"],
+            "mean_tokens": round(sum(v["tokens"]) / max(len(v["tokens"]), 1), 1),
+        }
+        for k, v in strict_split.items()
+    }
+
+    glm_vec = single_pass_vecs["glm-5.3-flash"]
+    mimo_vec = single_pass_vecs["mimo-v2.6-pro"]
     routing_contrasts = []
     for cname, va, vb in [
         ("Strict_vs_Debate", policy_item_correct["S5_ParetoRouter_Strict_ZeroRefit"], policy_item_correct["S4_Debate_3Family"]),
@@ -991,7 +759,7 @@ def main() -> None:
     ]:
         w = sum(1 for u, v in zip(va, vb) if u == 1 and v == 0)
         l = sum(1 for u, v in zip(va, vb) if u == 0 and v == 1)
-        d_pp, clo, chi = paired_bootstrap_pp(va, vb)
+        d_pp, clo, chi = paired_bootstrap_pp(va, vb, seed=2026)
         routing_contrasts.append(
             {
                 "contrast": cname,
@@ -1005,8 +773,117 @@ def main() -> None:
     for x, padj in zip(routing_contrasts, rc_adj):
         x["holm_adjusted_p"] = padj
 
+    # Data-driven paired contrast panel (used directly by scripts/generate_live_figures.py)
+    fac_by_key = {(r["generator"], r["critic"], r["guardrail"]): r for r in factorial_rows}
+    th_by_mod = {r["model"]: r for r in thinking_control_summary}
+    rc_by_name = {r["contrast"]: r for r in routing_contrasts}
+
+    glm_cons_vec = factorial_vecs[("glm-5.3-flash", "qwen3.8-flash", "microcheck_plus_consensus")]
+    glm_none_vec = factorial_vecs[("glm-5.3-flash", "qwen3.8-flash", "none")]
+    w_gc = sum(1 for u, v in zip(glm_cons_vec, glm_none_vec) if u == 1 and v == 0)
+    l_gc = sum(1 for u, v in zip(glm_cons_vec, glm_none_vec) if u == 0 and v == 1)
+    gc_ci = list(paired_bootstrap_pp(glm_cons_vec, glm_none_vec, seed=2026))
+    gc_raw_p = exact_binomial_two_sided_p(w_gc, l_gc)
+
+    paired_contrasts_panel = [
+        {
+            "id": "qwen_think_vs_nothink",
+            "label": "Qwen: think vs. no-think",
+            "delta_pp_bootstrap_95ci": th_by_mod["qwen3.8-flash"]["delta_pp_bootstrap_95ci"],
+            "wins": th_by_mod["qwen3.8-flash"]["wins_think_over_nothink"],
+            "losses": th_by_mod["qwen3.8-flash"]["losses_think_over_nothink"],
+            "paired_exact_binomial_p": th_by_mod["qwen3.8-flash"]["paired_exact_binomial_p"],
+            "holm_adjusted_p": th_by_mod["qwen3.8-flash"]["holm_adjusted_p"],
+            "holm_family": "thinking_control_m2",
+            "is_hero": True,
+        },
+        {
+            "id": "deepseek_think_vs_nothink",
+            "label": "DeepSeek: think vs. no-think",
+            "delta_pp_bootstrap_95ci": th_by_mod["deepseek-flash"]["delta_pp_bootstrap_95ci"],
+            "wins": th_by_mod["deepseek-flash"]["wins_think_over_nothink"],
+            "losses": th_by_mod["deepseek-flash"]["losses_think_over_nothink"],
+            "paired_exact_binomial_p": th_by_mod["deepseek-flash"]["paired_exact_binomial_p"],
+            "holm_adjusted_p": th_by_mod["deepseek-flash"]["holm_adjusted_p"],
+            "holm_family": "thinking_control_m2",
+            "is_hero": True,
+        },
+        {
+            "id": "deepseek_glm_none_vs_init",
+            "label": "DeepSeek + GLM vs. initial",
+            "delta_pp_bootstrap_95ci": fac_by_key[("deepseek-flash", "glm-5.3-flash", "none")]["delta_pp_bootstrap_95ci"],
+            "wins": fac_by_key[("deepseek-flash", "glm-5.3-flash", "none")]["fixed_wrong_to_right"],
+            "losses": fac_by_key[("deepseek-flash", "glm-5.3-flash", "none")]["broken_right_to_wrong"],
+            "paired_exact_binomial_p": fac_by_key[("deepseek-flash", "glm-5.3-flash", "none")]["paired_exact_binomial_p"],
+            "holm_adjusted_p": fac_by_key[("deepseek-flash", "glm-5.3-flash", "none")]["holm_adjusted_p"],
+            "holm_family": "factorial_m15",
+            "is_hero": False,
+        },
+        {
+            "id": "minimax_glm_none_vs_init",
+            "label": "MiniMax + GLM vs. initial",
+            "delta_pp_bootstrap_95ci": fac_by_key[("minimax-m3.1-flash", "glm-5.3-flash", "none")]["delta_pp_bootstrap_95ci"],
+            "wins": fac_by_key[("minimax-m3.1-flash", "glm-5.3-flash", "none")]["fixed_wrong_to_right"],
+            "losses": fac_by_key[("minimax-m3.1-flash", "glm-5.3-flash", "none")]["broken_right_to_wrong"],
+            "paired_exact_binomial_p": fac_by_key[("minimax-m3.1-flash", "glm-5.3-flash", "none")]["paired_exact_binomial_p"],
+            "holm_adjusted_p": fac_by_key[("minimax-m3.1-flash", "glm-5.3-flash", "none")]["holm_adjusted_p"],
+            "holm_family": "factorial_m15",
+            "is_hero": False,
+        },
+        {
+            "id": "glm_qwen_consensus_vs_none",
+            "label": "GLM + Qwen: MiMo-lock vs. none",
+            "delta_pp_bootstrap_95ci": gc_ci,
+            "wins": w_gc,
+            "losses": l_gc,
+            "paired_exact_binomial_p": gc_raw_p,
+            "holm_adjusted_p": gc_raw_p,
+            "holm_family": "exploratory_single_contrast",
+            "is_hero": False,
+        },
+        {
+            "id": "strict_vs_debate",
+            "label": "Router-Strict vs. 3-fam. debate",
+            "delta_pp_bootstrap_95ci": rc_by_name["Strict_vs_Debate"]["delta_pp_bootstrap_95ci"],
+            "wins": rc_by_name["Strict_vs_Debate"]["wins"],
+            "losses": rc_by_name["Strict_vs_Debate"]["losses"],
+            "paired_exact_binomial_p": rc_by_name["Strict_vs_Debate"]["paired_exact_binomial_p"],
+            "holm_adjusted_p": rc_by_name["Strict_vs_Debate"]["holm_adjusted_p"],
+            "holm_family": "routing_m4",
+            "is_hero": False,
+        },
+        {
+            "id": "glm_qwen_none_vs_init",
+            "label": "GLM + Qwen (none) vs. initial",
+            "delta_pp_bootstrap_95ci": fac_by_key[("glm-5.3-flash", "qwen3.8-flash", "none")]["delta_pp_bootstrap_95ci"],
+            "wins": fac_by_key[("glm-5.3-flash", "qwen3.8-flash", "none")]["fixed_wrong_to_right"],
+            "losses": fac_by_key[("glm-5.3-flash", "qwen3.8-flash", "none")]["broken_right_to_wrong"],
+            "paired_exact_binomial_p": fac_by_key[("glm-5.3-flash", "qwen3.8-flash", "none")]["paired_exact_binomial_p"],
+            "holm_adjusted_p": fac_by_key[("glm-5.3-flash", "qwen3.8-flash", "none")]["holm_adjusted_p"],
+            "holm_family": "factorial_m15",
+            "is_hero": False,
+        },
+    ]
+
     all_cached = list(client._cache.values())
-    trunc_total = sum(1 for r in all_cached if r.get("stop_reason") == "max_tokens")
+    trunc_records = [r for r in all_cached if r.get("stop_reason") == "max_tokens"]
+    trunc_by_stage = {
+        "generate_single_pass": sum(1 for r in trunc_records if r["role"] == "generate"),
+        "generate_think_on": sum(1 for r in trunc_records if r["role"] == "generate_think_on"),
+        "review": sum(1 for r in trunc_records if r["role"].startswith("review_of_")),
+        "repair": sum(1 for r in trunc_records if r["role"].startswith("repair_")),
+        "debate_judge": sum(1 for r in trunc_records if r["role"] == "debate_judge_3fam"),
+        "details": [
+            {
+                "role": r["role"],
+                "model": r["model"],
+                "item_id": r["item_id"],
+                "max_tokens": r["max_tokens"],
+                "output_tokens": r["output_tokens"],
+            }
+            for r in sorted(trunc_records, key=lambda x: (x["role"], x["model"], x["item_id"]))
+        ],
+    }
 
     report = {
         "benchmark": "CrossVerify-Bench 24-Question Holdout Multi-Family & 3x2 Factorial Evaluation",
@@ -1014,16 +891,44 @@ def main() -> None:
         "prompt_version": PROMPT_VERSION,
         "system_prompt_sha256_prefix": SYSTEM_HASH,
         "call_granularity": "1 question per /v1/messages call (zero cross-item batching)",
+        "anchor_mode": args.anchor_model,
+        "invalid_verdict_policy": args.invalid_policy,
+        "methodological_disclosures": {
+            "asymmetric_archived_anchor": (
+                "In anchor_mode='archived', glm-5.3-flash used thinking-enabled mimo-v2.6-pro (21/24) "
+                "as consensus anchor (locking 17/24 correct answers), whereas deepseek-flash and "
+                "minimax-m3.1-flash used non-thinking qwen3.8-flash (0/24, locking 0-1 items). "
+                "See symmetric_strong_anchor_ablation for uniform mimo-v2.6-pro anchoring across all 5 pairs."
+            ),
+            "routing_430_char_heuristic": (
+                "HEURISTIC_CHAR_CUTOFF_STRICT=430 is a hand-specified prompt-length cutoff, not exported "
+                "from Live-45 (which used 5-fold CV extract_prompt_features complexity quantiles). "
+                "See strict_router_length_split for the short-prompt (<=430) vs long-prompt (>430) cost inversion."
+            ),
+            "invalid_protocol_handling": (
+                "Under invalid_verdict_policy='keep_initial', malformed/truncated/empty reviewer outputs "
+                "are classified as INVALID (retaining initial answer) rather than explicit REJECT."
+            ),
+        },
         "total_cached_calls": len(all_cached),
-        "truncated_calls_max_tokens": trunc_total,
+        "truncated_calls_max_tokens": len(trunc_records),
+        "truncations_by_stage": trunc_by_stage,
         "single_pass_5_families": single_pass_summary,
         "thinking_enabled_vs_disabled_control": thinking_control_summary,
         "guardrail_x_critic_factorial": factorial_rows,
+        "symmetric_strong_anchor_ablation": symmetric_strong_ablation,
         "zero_refit_routing_transfer": routing_summary,
+        "strict_router_length_split": strict_split_summary,
         "routing_paired_contrasts": routing_contrasts,
+        "paired_contrasts_panel": paired_contrasts_panel,
     }
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    dest_dir = args.output_dir if args.output_dir is not None else OUT_DIR
+    if not args.dry_run:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        (dest_dir / "benchmark.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
 
     print("\n=== Single-Pass Across 5 Model Families (24 Unbatched Holdout Questions) ===")
     for s in single_pass_summary:
@@ -1033,15 +938,16 @@ def main() -> None:
             f"Mean tok={s['mean_tokens']:6.1f}"
         )
 
-    print("\n=== 3x2 Guardrail x Critic Factorial ===")
+    print(f"\n=== 15-Cell Guardrail x Critic Factorial (anchor={args.anchor_model}, invalid={args.invalid_policy}) ===")
     for r in factorial_rows:
         print(
             f"  {r['generator']:18s} x {r['critic']:14s} [{r['guardrail']:25s}] | "
-            f"{r['correct_before']:2d}->{r['correct_after']:2d}/24 (fix={r['fixed_wrong_to_right']}, brk={r['broken_right_to_wrong']}, p={r['paired_exact_binomial_p']:.4f}) | "
-            f"FalseRej={r['false_rejections_of_correct']:5s} | Tok={r['mean_tokens']:6.1f}"
+            f"{r['correct_before']:2d}->{r['correct_after']:2d}/24 (fix={r['fixed_wrong_to_right']}, "
+            f"brk={r['broken_right_to_wrong']}, p={r['paired_exact_binomial_p']:.4g}, holm={r['holm_adjusted_p']:.4g}) | "
+            f"ExpRej={r['explicit_false_rejections_of_correct']:5s} Inv={r['invalid_protocol_reviews']:5s} | Tok={r['mean_tokens']:6.1f}"
         )
 
-    print("\n=== Zero-Refit Out-of-Suite Routing vs 3-Family Debate ===")
+    print("\n=== Routing vs 3-Family Debate ===")
     for rt in routing_summary:
         print(
             f"  {rt['policy']:32s} | {rt['correct']:2d}/24 ({rt['accuracy']*100:5.1f}%) | "

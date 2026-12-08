@@ -1,9 +1,11 @@
 {
   "benchmark_name": "CrossVerify-Bench",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "seed_protocol": "np.random.SeedSequence([202600, cfg_idx, seed_idx]) (zero cross-config overlap)",
+  "confidence_modeling_note": "CalibratedReplayBackend uses synthetic confidence separation (Cohen's d ~ 2.0, AUROC ~ 0.92) between correct and incorrect draws.",
   "n_configurations": 28,
   "n_seeds": 100,
-  "elapsed_seconds": 29.554,
+  "elapsed_seconds": 122.711,
   "suite_summary": {
     "total_tasks": 180,
     "by_domain": {
@@ -39,25 +41,24 @@
       "S1_Frontier",
       "S2_SC3_Mid",
       "S3_GV2_Mid_CalibVer",
-      "S1_Reasoning",
       "S3_GV1_Frontier_ToolVer",
       "S3_GV3_Frontier_ToolVer",
       "S4_Debate_Hetero_ToolJudge"
     ],
-    "knee_point_config_id": "S5_Router_Eco",
-    "knee_point_label": "ParetoRouter-Eco",
-    "hypervolume_2d_static": 0.759839,
-    "hypervolume_2d_global": 0.813898,
-    "hypervolume_2d_gain_pct": 7.115,
-    "hypervolume_3d_static": 0.671369,
-    "hypervolume_3d_global": 0.719831,
-    "hypervolume_3d_gain_pct": 7.218,
+    "knee_point_config_id": "S5_Router_Balanced",
+    "knee_point_label": "ParetoRouter-Balanced",
+    "hypervolume_2d_static": 0.762075,
+    "hypervolume_2d_global": 0.817058,
+    "hypervolume_2d_gain_pct": 7.215,
+    "hypervolume_3d_static": 0.671713,
+    "hypervolume_3d_global": 0.723503,
+    "hypervolume_3d_gain_pct": 7.71,
     "marginal_token_utility": [
       {
         "config_id": "S1_Fast",
         "label": "SinglePass (Fast-8B)",
-        "accuracy": 0.5579999999999999,
-        "mean_tokens": 418.8389734282782,
+        "accuracy": 0.5597777777777777,
+        "mean_tokens": 418.786182015431,
         "delta_accuracy_pp": 0.0,
         "delta_tokens": 0.0,
         "marginal_pp_per_1k_tokens": null
@@ -65,65 +66,65 @@
       {
         "config_id": "S1_Mid",
         "label": "SinglePass (Mid-32B)",
-        "accuracy": 0.7120555555555557,
-        "mean_tokens": 748.8120328141359,
-        "delta_accuracy_pp": 15.405555555555573,
-        "delta_tokens": 329.9730593858577,
-        "marginal_pp_per_1k_tokens": 46.687313152862316
+        "accuracy": 0.708888888888889,
+        "mean_tokens": 749.0519733943154,
+        "delta_accuracy_pp": 14.911111111111131,
+        "delta_tokens": 330.2657913788844,
+        "marginal_pp_per_1k_tokens": 45.14882104154998
       },
       {
         "config_id": "S5_Router_Lite",
         "label": "ParetoRouter-Lite",
-        "accuracy": 0.8488333333333332,
-        "mean_tokens": 1139.0250535990726,
-        "delta_accuracy_pp": 13.677777777777756,
-        "delta_tokens": 390.2130207849367,
-        "marginal_pp_per_1k_tokens": 35.05207937516819
+        "accuracy": 0.8460000000000001,
+        "mean_tokens": 1130.920855502337,
+        "delta_accuracy_pp": 13.711111111111107,
+        "delta_tokens": 381.8688821080216,
+        "marginal_pp_per_1k_tokens": 35.90528517385861
       },
       {
         "config_id": "S5_Router_Eco",
         "label": "ParetoRouter-Eco",
-        "accuracy": 0.9134444444444446,
-        "mean_tokens": 1666.4251593688462,
-        "delta_accuracy_pp": 6.46111111111114,
-        "delta_tokens": 527.4001057697735,
-        "marginal_pp_per_1k_tokens": 12.250871853127036
+        "accuracy": 0.9142222222222222,
+        "mean_tokens": 1678.5014507456779,
+        "delta_accuracy_pp": 6.822222222222207,
+        "delta_tokens": 547.5805952433409,
+        "marginal_pp_per_1k_tokens": 12.458845842027072
       },
       {
         "config_id": "S5_Router_Balanced",
         "label": "ParetoRouter-Balanced",
-        "accuracy": 0.9238888888888888,
-        "mean_tokens": 1959.9904179959678,
-        "delta_accuracy_pp": 1.0444444444444145,
-        "delta_tokens": 293.5652586271217,
-        "marginal_pp_per_1k_tokens": 3.557793075818411
+        "accuracy": 0.9344444444444443,
+        "mean_tokens": 2061.8939689064696,
+        "delta_accuracy_pp": 2.022222222222214,
+        "delta_tokens": 383.3925181607917,
+        "marginal_pp_per_1k_tokens": 5.274547953943406
       },
       {
         "config_id": "S5_Router_Strict",
         "label": "ParetoRouter-Strict",
-        "accuracy": 0.9585000000000001,
-        "mean_tokens": 3309.780681836884,
-        "delta_accuracy_pp": 3.461111111111137,
-        "delta_tokens": 1349.7902638409162,
-        "marginal_pp_per_1k_tokens": 2.5641843802179456
+        "accuracy": 0.9638888888888889,
+        "mean_tokens": 3562.7406373950344,
+        "delta_accuracy_pp": 2.9444444444444606,
+        "delta_tokens": 1500.8466684885648,
+        "marginal_pp_per_1k_tokens": 1.9618556020847073
       },
       {
         "config_id": "S3_GV3_Frontier_ToolVer",
         "label": "GenVerify@3 (Frontier + ToolVer)",
-        "accuracy": 0.9663333333333333,
-        "mean_tokens": 4016.004442357458,
-        "delta_accuracy_pp": 0.7833333333333137,
-        "delta_tokens": 706.2237605205742,
-        "marginal_pp_per_1k_tokens": 1.1091857526230784
+        "accuracy": 0.9681111111111111,
+        "mean_tokens": 4011.1165046772403,
+        "delta_accuracy_pp": 0.42222222222222383,
+        "delta_tokens": 448.37586728220595,
+        "marginal_pp_per_1k_tokens": 0.9416702660236592
       },
       {
         "config_id": "S4_Debate_Hetero_ToolJudge",
         "label": "DebateDAG (Frontier+Reasoning + ToolJudge)",
-        "accuracy": 0.9750555555555553,
-        "mean_tokens": 8875.37734729781,
-        "delta_accuracy_pp": 0.8722222222222076,
-        "delta_tokens": 4859.372904940352,
-        "marginal_pp_per_1k_tokens": 0.17949275334178413
+        "accuracy": 0.9742222222222222,
+        "mean_tokens": 8877.488113807893,
+        "delta_accuracy_pp": 0.6111111111111067,
+        "delta_tokens": 4866.371609130652,
+        "marginal_pp_per_1k_tokens": 0.12557838985508096
       }
     ],
     "budget_constrained_selections": {
@@ -136,48 +137,48 @@
     "router_vs_static_savings": {
       "S5_Router_Eco": {
         "router_label": "ParetoRouter-Eco",
-        "router_accuracy": 0.9134444444444446,
-        "router_tokens": 1666.4251593688462,
-        "router_p95_ms": 2404.6253513439815,
+        "router_accuracy": 0.9142222222222222,
+        "router_tokens": 1678.5014507456779,
+        "router_p95_ms": 2410.964992035557,
         "matched_static_id": "S3_GV1_Frontier_ToolVer",
         "matched_static_label": "GenVerify@1 (Frontier + ToolVer)",
-        "matched_static_accuracy": 0.9165000000000001,
-        "matched_static_tokens": 3483.7512187348357,
-        "matched_static_p95_ms": 3247.787131170964,
-        "token_savings_pct": 52.165781804189,
-        "p95_latency_reduction_pct": 25.961115854381354
+        "matched_static_accuracy": 0.916888888888889,
+        "matched_static_tokens": 3483.4319357984577,
+        "matched_static_p95_ms": 3240.7022237408373,
+        "token_savings_pct": 51.81471945824201,
+        "p95_latency_reduction_pct": 25.60362459798884
       },
       "S5_Router_Balanced": {
         "router_label": "ParetoRouter-Balanced",
-        "router_accuracy": 0.9238888888888888,
-        "router_tokens": 1959.9904179959678,
-        "router_p95_ms": 2311.5070542935932,
+        "router_accuracy": 0.9344444444444443,
+        "router_tokens": 2061.8939689064696,
+        "router_p95_ms": 2392.8162309699565,
         "matched_static_id": "S3_GV3_Frontier_ToolVer",
         "matched_static_label": "GenVerify@3 (Frontier + ToolVer)",
-        "matched_static_accuracy": 0.9663333333333333,
-        "matched_static_tokens": 4016.004442357458,
-        "matched_static_p95_ms": 5160.043248136653,
-        "token_savings_pct": 51.19551170502634,
-        "p95_latency_reduction_pct": 55.20372711743641
+        "matched_static_accuracy": 0.9681111111111111,
+        "matched_static_tokens": 4011.1165046772403,
+        "matched_static_p95_ms": 5203.356045436801,
+        "token_savings_pct": 48.59551033977303,
+        "p95_latency_reduction_pct": 54.01398232072951
       },
       "S5_Router_Strict": {
         "router_label": "ParetoRouter-Strict",
-        "router_accuracy": 0.9585000000000001,
-        "router_tokens": 3309.780681836884,
-        "router_p95_ms": 3592.9217761393147,
+        "router_accuracy": 0.9638888888888889,
+        "router_tokens": 3562.7406373950344,
+        "router_p95_ms": 3615.214154011815,
         "matched_static_id": "S3_GV3_Frontier_ToolVer",
         "matched_static_label": "GenVerify@3 (Frontier + ToolVer)",
-        "matched_static_accuracy": 0.9663333333333333,
-        "matched_static_tokens": 4016.004442357458,
-        "matched_static_p95_ms": 5160.043248136653,
-        "token_savings_pct": 17.585233548845626,
-        "p95_latency_reduction_pct": 30.370316616304383
+        "matched_static_accuracy": 0.9681111111111111,
+        "matched_static_tokens": 4011.1165046772403,
+        "matched_static_p95_ms": 5203.356045436801,
+        "token_savings_pct": 11.178330690703408,
+        "p95_latency_reduction_pct": 30.52149185173946
       }
     }
   },
   "markov_validation": {
     "max_monte_carlo_abs_error": 0.0017650646937568126,
-    "max_benchmark_s3_abs_error": 0.004236649999999953,
+    "max_benchmark_s3_abs_error": 0.0037960565340000585,
     "passes_half_percent_bound": true,
     "canonical_regime_rollouts": [
       {
@@ -294,8 +295,8 @@
         "config_id": "S3_GV1_Frontier_WeakVer",
         "label": "GenVerify@1 (Frontier + WeakVer)",
         "analytical_accuracy": 0.7444848,
-        "empirical_accuracy": 0.7484444444444445,
-        "abs_accuracy_error": 0.003959644444444521,
+        "empirical_accuracy": 0.7437777777777778,
+        "abs_accuracy_error": 0.0007070222222221867,
         "by_difficulty_analytical": {
           "easy": 0.8660927999999999,
           "medium": 0.7726930999999999,
@@ -306,8 +307,8 @@
         "config_id": "S3_GV3_Frontier_WeakVer_Homog",
         "label": "GenVerify@3-Homog (Frontier + WeakVer)",
         "analytical_accuracy": 0.6961427160559227,
-        "empirical_accuracy": 0.6974444444444446,
-        "abs_accuracy_error": 0.0013017283885219388,
+        "empirical_accuracy": 0.6954444444444444,
+        "abs_accuracy_error": 0.000698271611478285,
         "by_difficulty_analytical": {
           "easy": 0.7932658147830067,
           "medium": 0.7178586463205202,
@@ -318,8 +319,8 @@
         "config_id": "S3_GV1_Fast_MidVer",
         "label": "GenVerify@1 (Fast + MidVer)",
         "analytical_accuracy": 0.6204300166666668,
-        "empirical_accuracy": 0.6246666666666667,
-        "abs_accuracy_error": 0.004236649999999953,
+        "empirical_accuracy": 0.6209444444444444,
+        "abs_accuracy_error": 0.0005144277777776596,
         "by_difficulty_analytical": {
           "easy": 0.90075525,
           "medium": 0.63895,
@@ -330,8 +331,8 @@
         "config_id": "S3_GV2_Mid_MidVer",
         "label": "GenVerify@2 (Mid + MidVer)",
         "analytical_accuracy": 0.8000372767993332,
-        "empirical_accuracy": 0.7998333333333334,
-        "abs_accuracy_error": 0.00020394346599983404,
+        "empirical_accuracy": 0.8038333333333333,
+        "abs_accuracy_error": 0.0037960565340000585,
         "by_difficulty_analytical": {
           "easy": 0.96164149835,
           "medium": 0.838364706984,
@@ -342,8 +343,8 @@
         "config_id": "S3_GV1_Mid_CalibVer",
         "label": "GenVerify@1 (Mid + CalibVer)",
         "analytical_accuracy": 0.8139494216666665,
-        "empirical_accuracy": 0.8116111111111111,
-        "abs_accuracy_error": 0.002338310555555445,
+        "empirical_accuracy": 0.8122222222222222,
+        "abs_accuracy_error": 0.0017271994444443273,
         "by_difficulty_analytical": {
           "easy": 0.9723566499999999,
           "medium": 0.8539821149999999,
@@ -354,8 +355,8 @@
         "config_id": "S3_GV2_Mid_CalibVer",
         "label": "GenVerify@2 (Mid + CalibVer)",
         "analytical_accuracy": 0.8567174221535117,
-        "empirical_accuracy": 0.8560555555555557,
-        "abs_accuracy_error": 0.0006618665979559735,
+        "empirical_accuracy": 0.8577222222222219,
+        "abs_accuracy_error": 0.0010048000687102876,
         "by_difficulty_analytical": {
           "easy": 0.9841089394735,
           "medium": 0.898235909399535,
@@ -366,8 +367,8 @@
         "config_id": "S3_GV2_Frontier_CalibVer",
         "label": "GenVerify@2 (Frontier + CalibVer)",
         "analytical_accuracy": 0.9157470009826932,
-        "empirical_accuracy": 0.9117222222222223,
-        "abs_accuracy_error": 0.004024778760470915,
+        "empirical_accuracy": 0.9143333333333333,
+        "abs_accuracy_error": 0.0014136676493599065,
         "by_difficulty_analytical": {
           "easy": 0.9907958925039999,
           "medium": 0.94486549966283,
@@ -378,8 +379,8 @@
         "config_id": "S3_GV1_Frontier_ToolVer",
         "label": "GenVerify@1 (Frontier + ToolVer)",
         "analytical_accuracy": 0.919923156,
-        "empirical_accuracy": 0.9165000000000001,
-        "abs_accuracy_error": 0.0034231559999998717,
+        "empirical_accuracy": 0.916888888888889,
+        "abs_accuracy_error": 0.0030342671111109887,
         "by_difficulty_analytical": {
           "easy": 0.9928814159999999,
           "medium": 0.950579522,
@@ -390,8 +391,8 @@
         "config_id": "S3_GV3_Frontier_ToolVer",
         "label": "GenVerify@3 (Frontier + ToolVer)",
         "analytical_accuracy": 0.9681777748345903,
-        "empirical_accuracy": 0.9663333333333333,
-        "abs_accuracy_error": 0.0018444415012570659,
+        "empirical_accuracy": 0.9681111111111111,
+        "abs_accuracy_error": 6.666372347918781e-05,
         "by_difficulty_analytical": {
           "easy": 0.9977071288485158,
           "medium": 0.9836118016864713,
@@ -405,33 +406,33 @@
       "config_id": "S1_Fast",
       "label": "SinglePass (Fast-8B)",
       "topology_family": "S1_SinglePass",
-      "accuracy": 0.5579999999999999,
-      "mean_tokens": 418.8389734282782,
-      "p50_latency_ms": 234.79003241716723,
-      "p95_latency_ms": 335.54812824613924,
-      "accuracy_std": 0.03606744316438319,
-      "easy_accuracy": 0.885,
-      "medium_accuracy": 0.5423333333333333,
-      "hard_accuracy": 0.24666666666666667,
+      "accuracy": 0.5597777777777777,
+      "mean_tokens": 418.786182015431,
+      "p50_latency_ms": 234.48308569458993,
+      "p95_latency_ms": 337.62525202276527,
+      "accuracy_std": 0.035402659473445515,
+      "easy_accuracy": 0.8826666666666667,
+      "medium_accuracy": 0.5591666666666667,
+      "hard_accuracy": 0.2375,
       "metadata": {
         "mean_llm_calls": 1.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 367.54083655346386,
-          "medium": 411.32703194440387,
-          "hard": 477.64905178696677
+          "easy": 367.6208542322501,
+          "medium": 410.7262630746096,
+          "hard": 478.0114287394335
         },
         "accuracy_by_domain": {
-          "code_patch": 0.572,
-          "scientific_symbolic": 0.5408333333333334,
-          "evidence_crosscheck": 0.5611666666666667
+          "code_patch": 0.5753333333333334,
+          "scientific_symbolic": 0.5521666666666667,
+          "evidence_crosscheck": 0.5518333333333333
         },
         "tokens_by_domain": {
-          "code_patch": 404.50378475002714,
-          "scientific_symbolic": 397.7161020002819,
-          "evidence_crosscheck": 454.29703353452544
+          "code_patch": 405.08049347672306,
+          "scientific_symbolic": 397.5277690522261,
+          "evidence_crosscheck": 453.750283517344
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -445,33 +446,33 @@
       "config_id": "S1_Mid",
       "label": "SinglePass (Mid-32B)",
       "topology_family": "S1_SinglePass",
-      "accuracy": 0.7120555555555557,
-      "mean_tokens": 748.8120328141359,
-      "p50_latency_ms": 511.5986094577888,
-      "p95_latency_ms": 754.7921416772444,
-      "accuracy_std": 0.028372477965863886,
-      "easy_accuracy": 0.9355,
-      "medium_accuracy": 0.7358333333333333,
-      "hard_accuracy": 0.4648333333333333,
+      "accuracy": 0.708888888888889,
+      "mean_tokens": 749.0519733943154,
+      "p50_latency_ms": 508.9203120385164,
+      "p95_latency_ms": 754.0154204560147,
+      "accuracy_std": 0.03199716286213262,
+      "easy_accuracy": 0.9358333333333333,
+      "medium_accuracy": 0.7355,
+      "hard_accuracy": 0.4553333333333333,
       "metadata": {
         "mean_llm_calls": 1.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 697.3306675147289,
-          "medium": 741.0566486266656,
-          "hard": 808.0487823010134
+          "easy": 697.7169366300654,
+          "medium": 740.5780620987285,
+          "hard": 808.8609214541524
         },
         "accuracy_by_domain": {
-          "code_patch": 0.7283333333333334,
-          "scientific_symbolic": 0.7095,
-          "evidence_crosscheck": 0.6983333333333334
+          "code_patch": 0.7191666666666666,
+          "scientific_symbolic": 0.7088333333333333,
+          "evidence_crosscheck": 0.6986666666666667
         },
         "tokens_by_domain": {
-          "code_patch": 735.3536021368072,
-          "scientific_symbolic": 727.3685192384329,
-          "evidence_crosscheck": 783.7139770671679
+          "code_patch": 735.0054342847895,
+          "scientific_symbolic": 727.8555999077201,
+          "evidence_crosscheck": 784.2948859904365
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -485,33 +486,33 @@
       "config_id": "S1_Frontier",
       "label": "SinglePass (Frontier-70B)",
       "topology_family": "S1_SinglePass",
-      "accuracy": 0.7970000000000002,
-      "mean_tokens": 1678.534927959099,
-      "p50_latency_ms": 1017.3889681276305,
-      "p95_latency_ms": 1574.088274052578,
-      "accuracy_std": 0.0275967162986403,
-      "easy_accuracy": 0.9578333333333333,
-      "medium_accuracy": 0.825,
-      "hard_accuracy": 0.6081666666666666,
+      "accuracy": 0.8001666666666668,
+      "mean_tokens": 1678.6296853389308,
+      "p50_latency_ms": 1023.7423277706482,
+      "p95_latency_ms": 1565.7795263463224,
+      "accuracy_std": 0.02886702747031536,
+      "easy_accuracy": 0.9585,
+      "medium_accuracy": 0.8263333333333334,
+      "hard_accuracy": 0.6156666666666667,
       "metadata": {
         "mean_llm_calls": 1.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 1628.737780268638,
-          "medium": 1669.7160211023483,
-          "hard": 1737.1509825063106
+          "easy": 1627.3236202324895,
+          "medium": 1669.7185108500912,
+          "hard": 1738.8469249342115
         },
         "accuracy_by_domain": {
-          "code_patch": 0.8136666666666666,
-          "scientific_symbolic": 0.7986666666666666,
-          "evidence_crosscheck": 0.7786666666666666
+          "code_patch": 0.8066666666666666,
+          "scientific_symbolic": 0.8058333333333333,
+          "evidence_crosscheck": 0.788
         },
         "tokens_by_domain": {
-          "code_patch": 1663.4261243225765,
-          "scientific_symbolic": 1658.318122151129,
-          "evidence_crosscheck": 1713.8605374035917
+          "code_patch": 1665.6961552341888,
+          "scientific_symbolic": 1657.3317148547167,
+          "evidence_crosscheck": 1712.8611859278872
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -525,73 +526,73 @@
       "config_id": "S1_Reasoning",
       "label": "SinglePass (Reasoning-Pro)",
       "topology_family": "S1_SinglePass",
-      "accuracy": 0.8577222222222223,
-      "mean_tokens": 3300.0100995551625,
-      "p50_latency_ms": 2140.677239482672,
-      "p95_latency_ms": 3406.4440481625197,
-      "accuracy_std": 0.02784945857974506,
-      "easy_accuracy": 0.9773333333333334,
-      "medium_accuracy": 0.8795,
-      "hard_accuracy": 0.7163333333333334,
+      "accuracy": 0.8548888888888889,
+      "mean_tokens": 3299.9155626157108,
+      "p50_latency_ms": 2150.90397560607,
+      "p95_latency_ms": 3424.033371017136,
+      "accuracy_std": 0.02865919216278382,
+      "easy_accuracy": 0.9763333333333334,
+      "medium_accuracy": 0.8851666666666667,
+      "hard_accuracy": 0.7031666666666667,
       "metadata": {
         "mean_llm_calls": 1.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 3248.090791984507,
-          "medium": 3297.120505669221,
-          "hard": 3354.81900101176
+          "easy": 3254.1742594013426,
+          "medium": 3290.081822008115,
+          "hard": 3355.4906064376755
         },
         "accuracy_by_domain": {
-          "code_patch": 0.8661666666666666,
-          "scientific_symbolic": 0.874,
-          "evidence_crosscheck": 0.833
+          "code_patch": 0.8581666666666666,
+          "scientific_symbolic": 0.8725,
+          "evidence_crosscheck": 0.834
         },
         "tokens_by_domain": {
-          "code_patch": 3285.1630923703287,
-          "scientific_symbolic": 3275.700060200393,
-          "evidence_crosscheck": 3339.167146094766
+          "code_patch": 3283.461778452955,
+          "scientific_symbolic": 3280.513961362337,
+          "evidence_crosscheck": 3335.7709480318404
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
       },
       "is_pareto_2d": false,
-      "is_static_pareto_2d": true,
-      "pareto_rank_3d": 2,
+      "is_static_pareto_2d": false,
+      "pareto_rank_3d": 3,
       "is_pareto_3d": false
     },
     {
       "config_id": "S2_SC3_Fast",
       "label": "SC@3 (Fast-8B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.699,
-      "mean_tokens": 1255.4952023157214,
-      "p50_latency_ms": 300.65355463583484,
-      "p95_latency_ms": 393.850813083328,
-      "accuracy_std": 0.029273746573230425,
-      "easy_accuracy": 0.9828333333333333,
-      "medium_accuracy": 0.7496666666666667,
-      "hard_accuracy": 0.3645,
+      "accuracy": 0.6979444444444447,
+      "mean_tokens": 1255.7222055580573,
+      "p50_latency_ms": 301.0010299925558,
+      "p95_latency_ms": 394.9272815907954,
+      "accuracy_std": 0.028235896808179554,
+      "easy_accuracy": 0.9831666666666666,
+      "medium_accuracy": 0.7495,
+      "hard_accuracy": 0.3611666666666667,
       "metadata": {
         "mean_llm_calls": 3.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 1102.8234451019541,
-          "medium": 1231.6084839541684,
-          "hard": 1432.053677891042
+          "easy": 1102.9280802437495,
+          "medium": 1231.436211138716,
+          "hard": 1432.8023252917062
         },
         "accuracy_by_domain": {
-          "code_patch": 0.7118333333333333,
-          "scientific_symbolic": 0.6898333333333333,
-          "evidence_crosscheck": 0.6953333333333334
+          "code_patch": 0.7105,
+          "scientific_symbolic": 0.6883333333333334,
+          "evidence_crosscheck": 0.695
         },
         "tokens_by_domain": {
-          "code_patch": 1214.7895520425259,
-          "scientific_symbolic": 1191.2861156147665,
-          "evidence_crosscheck": 1360.4099392898725
+          "code_patch": 1215.7903575859127,
+          "scientific_symbolic": 1190.9418354652837,
+          "evidence_crosscheck": 1360.4344236229754
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -605,33 +606,33 @@
       "config_id": "S2_SC5_Fast",
       "label": "SC@5 (Fast-8B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.7101666666666666,
-      "mean_tokens": 2092.9934078084566,
-      "p50_latency_ms": 325.7611548670057,
-      "p95_latency_ms": 417.13878118705713,
-      "accuracy_std": 0.027285823226462835,
-      "easy_accuracy": 0.9971666666666666,
-      "medium_accuracy": 0.8191666666666667,
-      "hard_accuracy": 0.31416666666666665,
+      "accuracy": 0.7093888888888891,
+      "mean_tokens": 2093.4312115983994,
+      "p50_latency_ms": 325.46863729073505,
+      "p95_latency_ms": 415.8693982404902,
+      "accuracy_std": 0.026552023958754493,
+      "easy_accuracy": 0.9985,
+      "medium_accuracy": 0.8261666666666667,
+      "hard_accuracy": 0.3035,
       "metadata": {
         "mean_llm_calls": 5.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 1838.343019284331,
-          "medium": 2053.502903566961,
-          "hard": 2387.134300574078
+          "easy": 1838.9603034359468,
+          "medium": 2054.2528023220875,
+          "hard": 2387.0805290371623
         },
         "accuracy_by_domain": {
-          "code_patch": 0.7225,
-          "scientific_symbolic": 0.6981666666666667,
-          "evidence_crosscheck": 0.7098333333333333
+          "code_patch": 0.72,
+          "scientific_symbolic": 0.702,
+          "evidence_crosscheck": 0.7061666666666667
         },
         "tokens_by_domain": {
-          "code_patch": 2026.9019896498226,
-          "scientific_symbolic": 1983.8209436451643,
-          "evidence_crosscheck": 2268.2572901303824
+          "code_patch": 2027.783874385131,
+          "scientific_symbolic": 1984.5578672023187,
+          "evidence_crosscheck": 2267.9518932077476
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -645,33 +646,33 @@
       "config_id": "S2_SC7_Fast",
       "label": "SC@7 (Fast-8B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.7321666666666665,
-      "mean_tokens": 2931.6222473924236,
-      "p50_latency_ms": 342.98575895988876,
-      "p95_latency_ms": 430.3646447405305,
-      "accuracy_std": 0.026570803656147342,
+      "accuracy": 0.7324444444444446,
+      "mean_tokens": 2930.7074445692947,
+      "p50_latency_ms": 343.0266850016375,
+      "p95_latency_ms": 433.3192148452676,
+      "accuracy_std": 0.026042546749064383,
       "easy_accuracy": 0.9996666666666667,
       "medium_accuracy": 0.8741666666666666,
-      "hard_accuracy": 0.32266666666666666,
+      "hard_accuracy": 0.3235,
       "metadata": {
         "mean_llm_calls": 7.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 2573.334237468526,
-          "medium": 2876.82098130514,
-          "hard": 3344.711523403605
+          "easy": 2573.4232214095473,
+          "medium": 2875.869027139747,
+          "hard": 3342.830085158591
         },
         "accuracy_by_domain": {
-          "code_patch": 0.7383333333333333,
-          "scientific_symbolic": 0.7206666666666667,
-          "evidence_crosscheck": 0.7375
+          "code_patch": 0.7441666666666666,
+          "scientific_symbolic": 0.7208333333333333,
+          "evidence_crosscheck": 0.7323333333333333
         },
         "tokens_by_domain": {
-          "code_patch": 2839.474972655905,
-          "scientific_symbolic": 2780.8523774488,
-          "evidence_crosscheck": 3174.539392072565
+          "code_patch": 2836.718554117452,
+          "scientific_symbolic": 2779.6836215307653,
+          "evidence_crosscheck": 3175.720158059667
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -685,33 +686,33 @@
       "config_id": "S2_SC9_Fast",
       "label": "SC@9 (Fast-8B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.7407222222222223,
-      "mean_tokens": 3768.5889591781233,
-      "p50_latency_ms": 357.60234062296786,
-      "p95_latency_ms": 446.0706361168892,
-      "accuracy_std": 0.021320875875495048,
-      "easy_accuracy": 0.9996666666666667,
-      "medium_accuracy": 0.9116666666666666,
-      "hard_accuracy": 0.31083333333333335,
+      "accuracy": 0.7405000000000002,
+      "mean_tokens": 3767.092358667679,
+      "p50_latency_ms": 357.7914104984342,
+      "p95_latency_ms": 446.61069553698144,
+      "accuracy_std": 0.02349464574855792,
+      "easy_accuracy": 1.0,
+      "medium_accuracy": 0.9111666666666667,
+      "hard_accuracy": 0.31033333333333335,
       "metadata": {
         "mean_llm_calls": 9.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 3307.994485367766,
-          "medium": 3698.8177184795923,
-          "hard": 4298.954673687011
+          "easy": 3307.261707179843,
+          "medium": 3695.0114127919014,
+          "hard": 4299.003956031293
         },
         "accuracy_by_domain": {
-          "code_patch": 0.755,
-          "scientific_symbolic": 0.7286666666666667,
-          "evidence_crosscheck": 0.7385
+          "code_patch": 0.7548333333333334,
+          "scientific_symbolic": 0.7305,
+          "evidence_crosscheck": 0.7361666666666666
         },
         "tokens_by_domain": {
-          "code_patch": 3649.167681042988,
-          "scientific_symbolic": 3574.1193644950117,
-          "evidence_crosscheck": 4082.47983199637
+          "code_patch": 3646.098010961199,
+          "scientific_symbolic": 3573.7206891089354,
+          "evidence_crosscheck": 4081.4583759329034
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -725,33 +726,33 @@
       "config_id": "S2_SC3_Mid",
       "label": "SC@3 (Mid-32B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.8543333333333331,
-      "mean_tokens": 2245.4143648231056,
-      "p50_latency_ms": 641.5550528179433,
-      "p95_latency_ms": 866.0326348008565,
-      "accuracy_std": 0.019399579473563112,
-      "easy_accuracy": 0.9956666666666667,
-      "medium_accuracy": 0.911,
-      "hard_accuracy": 0.6563333333333333,
+      "accuracy": 0.8575,
+      "mean_tokens": 2247.295460673764,
+      "p50_latency_ms": 641.248019973759,
+      "p95_latency_ms": 867.0534719320394,
+      "accuracy_std": 0.02514919938495959,
+      "easy_accuracy": 0.9948333333333333,
+      "medium_accuracy": 0.9111666666666667,
+      "hard_accuracy": 0.6665,
       "metadata": {
         "mean_llm_calls": 3.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 2093.4429814126356,
-          "medium": 2221.083599851139,
-          "hard": 2421.71651320554
+          "easy": 2093.764764164845,
+          "medium": 2223.3907850238775,
+          "hard": 2424.7308328325694
         },
         "accuracy_by_domain": {
-          "code_patch": 0.8661666666666666,
-          "scientific_symbolic": 0.8531666666666666,
-          "evidence_crosscheck": 0.8436666666666667
+          "code_patch": 0.8646666666666667,
+          "scientific_symbolic": 0.8618333333333333,
+          "evidence_crosscheck": 0.846
         },
         "tokens_by_domain": {
-          "code_patch": 2206.6534201427116,
-          "scientific_symbolic": 2178.24850795093,
-          "evidence_crosscheck": 2351.3411663756733
+          "code_patch": 2208.094071932599,
+          "scientific_symbolic": 2182.626368577064,
+          "evidence_crosscheck": 2351.1659415116287
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -765,33 +766,33 @@
       "config_id": "S2_SC5_Mid",
       "label": "SC@5 (Mid-32B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.8945000000000002,
-      "mean_tokens": 3743.7339238178565,
-      "p50_latency_ms": 694.3352273434407,
-      "p95_latency_ms": 913.0278934141767,
-      "accuracy_std": 0.023550311234605558,
-      "easy_accuracy": 0.9995,
-      "medium_accuracy": 0.9676666666666667,
-      "hard_accuracy": 0.7163333333333334,
+      "accuracy": 0.8923888888888892,
+      "mean_tokens": 3742.5991733573037,
+      "p50_latency_ms": 692.5284229409872,
+      "p95_latency_ms": 911.3376324369384,
+      "accuracy_std": 0.02087162586336584,
+      "easy_accuracy": 0.9996666666666667,
+      "medium_accuracy": 0.9686666666666667,
+      "hard_accuracy": 0.7088333333333333,
       "metadata": {
         "mean_llm_calls": 5.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 3488.1316884269763,
-          "medium": 3704.3104938155166,
-          "hard": 4038.7595892110767
+          "easy": 3487.3670983519332,
+          "medium": 3703.173003190605,
+          "hard": 4037.2574185293724
         },
         "accuracy_by_domain": {
-          "code_patch": 0.8931666666666667,
-          "scientific_symbolic": 0.9021666666666667,
-          "evidence_crosscheck": 0.8881666666666667
+          "code_patch": 0.903,
+          "scientific_symbolic": 0.8946666666666667,
+          "evidence_crosscheck": 0.8795
         },
         "tokens_by_domain": {
-          "code_patch": 3677.196468295101,
-          "scientific_symbolic": 3637.2769861387087,
-          "evidence_crosscheck": 3916.72831701976
+          "code_patch": 3675.5606549677345,
+          "scientific_symbolic": 3633.5740163564105,
+          "evidence_crosscheck": 3918.662848747765
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -805,13 +806,13 @@
       "config_id": "S2_SC7_Mid",
       "label": "SC@7 (Mid-32B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.9156111111111112,
-      "mean_tokens": 5239.808578542601,
-      "p50_latency_ms": 728.5582759026405,
-      "p95_latency_ms": 945.8970791735084,
-      "accuracy_std": 0.01915887787219963,
+      "accuracy": 0.9153888888888888,
+      "mean_tokens": 5240.842176656048,
+      "p50_latency_ms": 729.9917138024541,
+      "p95_latency_ms": 945.8209726817724,
+      "accuracy_std": 0.019627644267809594,
       "easy_accuracy": 0.9996666666666667,
-      "medium_accuracy": 0.9875,
+      "medium_accuracy": 0.9868333333333333,
       "hard_accuracy": 0.7596666666666667,
       "metadata": {
         "mean_llm_calls": 7.0,
@@ -819,19 +820,19 @@
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 4881.157512471042,
-          "medium": 5186.666307573934,
-          "hard": 5651.601915582825
+          "easy": 4881.034403348954,
+          "medium": 5186.353381183432,
+          "hard": 5655.1387454357555
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9235,
-          "scientific_symbolic": 0.9151666666666667,
-          "evidence_crosscheck": 0.9081666666666667
+          "code_patch": 0.9208333333333333,
+          "scientific_symbolic": 0.9153333333333333,
+          "evidence_crosscheck": 0.91
         },
         "tokens_by_domain": {
-          "code_patch": 5145.228892609398,
-          "scientific_symbolic": 5088.5163969831565,
-          "evidence_crosscheck": 5485.680446035248
+          "code_patch": 5145.909996523176,
+          "scientific_symbolic": 5091.1327333345125,
+          "evidence_crosscheck": 5485.483800110453
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -845,33 +846,33 @@
       "config_id": "S2_SC5_Frontier",
       "label": "SC@5 (Frontier-70B)",
       "topology_family": "S2_SelfConsistency",
-      "accuracy": 0.9629444444444445,
-      "mean_tokens": 8395.271798682528,
-      "p50_latency_ms": 1391.207031617465,
-      "p95_latency_ms": 1882.6172493589843,
-      "accuracy_std": 0.012879844150253901,
+      "accuracy": 0.9599444444444444,
+      "mean_tokens": 8391.651588949331,
+      "p50_latency_ms": 1392.7531854323952,
+      "p95_latency_ms": 1886.522837891922,
+      "accuracy_std": 0.0124425353273455,
       "easy_accuracy": 1.0,
-      "medium_accuracy": 0.992,
-      "hard_accuracy": 0.8968333333333334,
+      "medium_accuracy": 0.9921666666666666,
+      "hard_accuracy": 0.8876666666666667,
       "metadata": {
         "mean_llm_calls": 5.0,
         "mean_verifier_calls": 0.0,
         "mean_repair_calls": 0.0,
         "mean_dag_depth": 1.0,
         "tokens_by_difficulty": {
-          "easy": 8138.360009991111,
-          "medium": 8355.035863534913,
-          "hard": 8692.41952252156
+          "easy": 8139.751421565527,
+          "medium": 8352.81788363005,
+          "hard": 8682.385461652415
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9663333333333334,
-          "scientific_symbolic": 0.9655,
-          "evidence_crosscheck": 0.957
+          "code_patch": 0.9636666666666667,
+          "scientific_symbolic": 0.9631666666666666,
+          "evidence_crosscheck": 0.953
         },
         "tokens_by_domain": {
-          "code_patch": 8330.241080587748,
-          "scientific_symbolic": 8288.387449239564,
-          "evidence_crosscheck": 8567.18686622027
+          "code_patch": 8322.993735694781,
+          "scientific_symbolic": 8284.350499736072,
+          "evidence_crosscheck": 8567.61053141714
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -885,33 +886,33 @@
       "config_id": "S3_GV1_Frontier_WeakVer",
       "label": "GenVerify@1 (Frontier + WeakVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.7484444444444445,
-      "mean_tokens": 2942.750339634493,
-      "p50_latency_ms": 1565.392123494942,
-      "p95_latency_ms": 2936.8438445268084,
-      "accuracy_std": 0.027626749924402238,
-      "easy_accuracy": 0.8628333333333333,
-      "medium_accuracy": 0.7856666666666666,
-      "hard_accuracy": 0.5968333333333333,
+      "accuracy": 0.7437777777777778,
+      "mean_tokens": 2951.099314241194,
+      "p50_latency_ms": 1573.8262165977014,
+      "p95_latency_ms": 2938.8376539905016,
+      "accuracy_std": 0.027208304007388516,
+      "easy_accuracy": 0.866,
+      "medium_accuracy": 0.7731666666666667,
+      "hard_accuracy": 0.5921666666666666,
       "metadata": {
-        "mean_llm_calls": 2.3424444444444443,
+        "mean_llm_calls": 2.3481666666666667,
         "mean_verifier_calls": 1.0,
-        "mean_repair_calls": 0.34244444444444444,
-        "mean_dag_depth": 2.3424444444444443,
+        "mean_repair_calls": 0.3481666666666667,
+        "mean_dag_depth": 2.3481666666666667,
         "tokens_by_difficulty": {
-          "easy": 2728.841507915725,
-          "medium": 2914.052808481315,
-          "hard": 3185.356702506438
+          "easy": 2737.226140790128,
+          "medium": 2932.3338853372393,
+          "hard": 3183.7379165962166
         },
         "accuracy_by_domain": {
-          "code_patch": 0.766,
-          "scientific_symbolic": 0.7498333333333334,
-          "evidence_crosscheck": 0.7295
+          "code_patch": 0.7505,
+          "scientific_symbolic": 0.749,
+          "evidence_crosscheck": 0.7318333333333333
         },
         "tokens_by_domain": {
-          "code_patch": 2896.5651924844547,
-          "scientific_symbolic": 2904.056249960929,
-          "evidence_crosscheck": 3027.6295764580946
+          "code_patch": 2911.146167379532,
+          "scientific_symbolic": 2899.703713590162,
+          "evidence_crosscheck": 3042.448061753889
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -925,33 +926,33 @@
       "config_id": "S3_GV3_Frontier_WeakVer_Homog",
       "label": "GenVerify@3-Homog (Frontier + WeakVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.6974444444444446,
-      "mean_tokens": 5565.868783248433,
-      "p50_latency_ms": 3150.820706530483,
-      "p95_latency_ms": 5232.501558355284,
-      "accuracy_std": 0.0330555201878542,
-      "easy_accuracy": 0.791,
-      "medium_accuracy": 0.7145,
-      "hard_accuracy": 0.5868333333333333,
+      "accuracy": 0.6954444444444444,
+      "mean_tokens": 5566.316526456757,
+      "p50_latency_ms": 3159.642123979666,
+      "p95_latency_ms": 5196.305331952963,
+      "accuracy_std": 0.033514100198033074,
+      "easy_accuracy": 0.795,
+      "medium_accuracy": 0.7208333333333333,
+      "hard_accuracy": 0.5705,
       "metadata": {
-        "mean_llm_calls": 5.081888888888889,
+        "mean_llm_calls": 5.080888888888889,
         "mean_verifier_calls": 3.0,
-        "mean_repair_calls": 1.081888888888889,
-        "mean_dag_depth": 5.081888888888889,
+        "mean_repair_calls": 1.0808888888888888,
+        "mean_dag_depth": 5.080888888888889,
         "tokens_by_difficulty": {
-          "easy": 5056.9217157012135,
-          "medium": 5546.21874090939,
-          "hard": 6094.465893134693
+          "easy": 5051.713679711327,
+          "medium": 5535.186712947117,
+          "hard": 6112.049186711825
         },
         "accuracy_by_domain": {
-          "code_patch": 0.7106666666666667,
-          "scientific_symbolic": 0.6935,
-          "evidence_crosscheck": 0.6881666666666667
+          "code_patch": 0.7005,
+          "scientific_symbolic": 0.7003333333333334,
+          "evidence_crosscheck": 0.6855
         },
         "tokens_by_domain": {
-          "code_patch": 5463.238146265942,
-          "scientific_symbolic": 5488.586663159742,
-          "evidence_crosscheck": 5745.781540319612
+          "code_patch": 5464.566582304598,
+          "scientific_symbolic": 5448.393872861327,
+          "evidence_crosscheck": 5785.989124204344
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -965,33 +966,33 @@
       "config_id": "S3_GV1_Fast_MidVer",
       "label": "GenVerify@1 (Fast + MidVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.6246666666666667,
-      "mean_tokens": 1529.1324370911796,
-      "p50_latency_ms": 802.8657932246534,
-      "p95_latency_ms": 1155.6615018420762,
-      "accuracy_std": 0.031598317558499005,
-      "easy_accuracy": 0.902,
-      "medium_accuracy": 0.6455,
-      "hard_accuracy": 0.3265,
+      "accuracy": 0.6209444444444444,
+      "mean_tokens": 1530.1955572440786,
+      "p50_latency_ms": 804.1705943865697,
+      "p95_latency_ms": 1146.943703546766,
+      "accuracy_std": 0.03017030886648973,
+      "easy_accuracy": 0.9015,
+      "medium_accuracy": 0.6488333333333334,
+      "hard_accuracy": 0.3125,
       "metadata": {
-        "mean_llm_calls": 2.3489444444444443,
+        "mean_llm_calls": 2.3488333333333333,
         "mean_verifier_calls": 1.0,
-        "mean_repair_calls": 0.34894444444444445,
-        "mean_dag_depth": 2.3489444444444443,
+        "mean_repair_calls": 0.34883333333333333,
+        "mean_dag_depth": 2.3488333333333333,
         "tokens_by_difficulty": {
-          "easy": 1323.0355716619479,
-          "medium": 1521.130371486283,
-          "hard": 1743.231368125309
+          "easy": 1324.3432121104856,
+          "medium": 1518.7228193093556,
+          "hard": 1747.520640312395
         },
         "accuracy_by_domain": {
-          "code_patch": 0.642,
-          "scientific_symbolic": 0.6125,
-          "evidence_crosscheck": 0.6195
+          "code_patch": 0.6345,
+          "scientific_symbolic": 0.606,
+          "evidence_crosscheck": 0.6223333333333333
         },
         "tokens_by_domain": {
-          "code_patch": 1495.099892231831,
-          "scientific_symbolic": 1482.0264331701771,
-          "evidence_crosscheck": 1610.2709858715314
+          "code_patch": 1495.7488375526675,
+          "scientific_symbolic": 1479.842721735375,
+          "evidence_crosscheck": 1614.9951124441943
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1005,33 +1006,33 @@
       "config_id": "S3_GV2_Mid_MidVer",
       "label": "GenVerify@2 (Mid + MidVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.7998333333333334,
-      "mean_tokens": 2249.0241288696625,
-      "p50_latency_ms": 1085.798724615344,
-      "p95_latency_ms": 2646.5986201587016,
-      "accuracy_std": 0.03516706072264651,
-      "easy_accuracy": 0.9655,
-      "medium_accuracy": 0.8286666666666667,
-      "hard_accuracy": 0.6053333333333333,
+      "accuracy": 0.8038333333333333,
+      "mean_tokens": 2251.2024805923165,
+      "p50_latency_ms": 1083.8854613404687,
+      "p95_latency_ms": 2637.235196641054,
+      "accuracy_std": 0.025644151799414434,
+      "easy_accuracy": 0.9606666666666667,
+      "medium_accuracy": 0.848,
+      "hard_accuracy": 0.6028333333333333,
       "metadata": {
-        "mean_llm_calls": 2.6289444444444445,
-        "mean_verifier_calls": 1.263111111111111,
-        "mean_repair_calls": 0.36583333333333334,
-        "mean_dag_depth": 2.6289444444444445,
+        "mean_llm_calls": 2.6301111111111113,
+        "mean_verifier_calls": 1.264,
+        "mean_repair_calls": 0.3661111111111111,
+        "mean_dag_depth": 2.6301111111111113,
         "tokens_by_difficulty": {
-          "easy": 1824.872908685426,
-          "medium": 2218.2231816541384,
-          "hard": 2703.976296269423
+          "easy": 1839.8724982134222,
+          "medium": 2208.357019081009,
+          "hard": 2705.3779244825178
         },
         "accuracy_by_domain": {
-          "code_patch": 0.8001666666666667,
-          "scientific_symbolic": 0.795,
-          "evidence_crosscheck": 0.8043333333333333
+          "code_patch": 0.8156666666666667,
+          "scientific_symbolic": 0.8031666666666667,
+          "evidence_crosscheck": 0.7926666666666666
         },
         "tokens_by_domain": {
-          "code_patch": 2197.2884461277495,
-          "scientific_symbolic": 2194.7402427687903,
-          "evidence_crosscheck": 2355.043697712448
+          "code_patch": 2211.5143700303856,
+          "scientific_symbolic": 2196.4626871038904,
+          "evidence_crosscheck": 2345.630384642672
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1045,33 +1046,33 @@
       "config_id": "S3_GV1_Mid_CalibVer",
       "label": "GenVerify@1 (Mid + CalibVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.8116111111111111,
-      "mean_tokens": 2447.0981131495073,
-      "p50_latency_ms": 1424.4904702866138,
-      "p95_latency_ms": 2141.943788633664,
-      "accuracy_std": 0.03002778569433568,
-      "easy_accuracy": 0.9746666666666667,
-      "medium_accuracy": 0.8468333333333333,
-      "hard_accuracy": 0.6133333333333333,
+      "accuracy": 0.8122222222222222,
+      "mean_tokens": 2449.3068844529976,
+      "p50_latency_ms": 1423.9516698441184,
+      "p95_latency_ms": 2155.9457949294465,
+      "accuracy_std": 0.023609873209775364,
+      "easy_accuracy": 0.9688333333333333,
+      "medium_accuracy": 0.8548333333333333,
+      "hard_accuracy": 0.613,
       "metadata": {
-        "mean_llm_calls": 2.2586666666666666,
+        "mean_llm_calls": 2.2597222222222224,
         "mean_verifier_calls": 1.0,
-        "mean_repair_calls": 0.25866666666666666,
-        "mean_dag_depth": 2.2586666666666666,
+        "mean_repair_calls": 0.25972222222222224,
+        "mean_dag_depth": 2.2597222222222224,
         "tokens_by_difficulty": {
-          "easy": 2182.805715460139,
-          "medium": 2423.083278466099,
-          "hard": 2735.405345522284
+          "easy": 2193.816063137472,
+          "medium": 2417.273260456214,
+          "hard": 2736.831329765305
         },
         "accuracy_by_domain": {
-          "code_patch": 0.819,
-          "scientific_symbolic": 0.8113333333333334,
-          "evidence_crosscheck": 0.8045
+          "code_patch": 0.8143333333333334,
+          "scientific_symbolic": 0.8188333333333333,
+          "evidence_crosscheck": 0.8035
         },
         "tokens_by_domain": {
-          "code_patch": 2411.701448556497,
-          "scientific_symbolic": 2400.0146123908603,
-          "evidence_crosscheck": 2529.578278501164
+          "code_patch": 2410.958664945069,
+          "scientific_symbolic": 2397.431976274121,
+          "evidence_crosscheck": 2539.530012139802
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1085,33 +1086,33 @@
       "config_id": "S3_GV2_Mid_CalibVer",
       "label": "GenVerify@2 (Mid + CalibVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.8560555555555557,
-      "mean_tokens": 2910.7063952130834,
-      "p50_latency_ms": 1422.5287297430773,
-      "p95_latency_ms": 3327.8879715779603,
-      "accuracy_std": 0.024556104020567092,
-      "easy_accuracy": 0.9813333333333333,
-      "medium_accuracy": 0.8961666666666667,
-      "hard_accuracy": 0.6906666666666667,
+      "accuracy": 0.8577222222222219,
+      "mean_tokens": 2912.5489650312384,
+      "p50_latency_ms": 1422.9226317013558,
+      "p95_latency_ms": 3312.880688699912,
+      "accuracy_std": 0.023114723342847112,
+      "easy_accuracy": 0.9838333333333333,
+      "medium_accuracy": 0.8958333333333334,
+      "hard_accuracy": 0.6935,
       "metadata": {
-        "mean_llm_calls": 2.6068333333333333,
-        "mean_verifier_calls": 1.253111111111111,
-        "mean_repair_calls": 0.3537222222222222,
-        "mean_dag_depth": 2.6068333333333333,
+        "mean_llm_calls": 2.6092222222222223,
+        "mean_verifier_calls": 1.2542777777777778,
+        "mean_repair_calls": 0.35494444444444445,
+        "mean_dag_depth": 2.6092222222222223,
         "tokens_by_difficulty": {
-          "easy": 2326.8084565846275,
-          "medium": 2846.3369349048958,
-          "hard": 3558.973794149726
+          "easy": 2326.0661065462205,
+          "medium": 2871.456614714558,
+          "hard": 3540.1241738329354
         },
         "accuracy_by_domain": {
-          "code_patch": 0.8621666666666666,
-          "scientific_symbolic": 0.8583333333333333,
-          "evidence_crosscheck": 0.8476666666666667
+          "code_patch": 0.8661666666666666,
+          "scientific_symbolic": 0.8558333333333333,
+          "evidence_crosscheck": 0.8511666666666666
         },
         "tokens_by_domain": {
-          "code_patch": 2833.155509809457,
-          "scientific_symbolic": 2875.6144212203585,
-          "evidence_crosscheck": 3023.349254609434
+          "code_patch": 2838.8504084025158,
+          "scientific_symbolic": 2853.462181291941,
+          "evidence_crosscheck": 3045.3343053992567
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1125,33 +1126,33 @@
       "config_id": "S3_GV2_Frontier_CalibVer",
       "label": "GenVerify@2 (Frontier + CalibVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.9117222222222223,
-      "mean_tokens": 3899.1860010721202,
-      "p50_latency_ms": 1939.1197359760927,
-      "p95_latency_ms": 4565.925867342148,
-      "accuracy_std": 0.01986509872615601,
-      "easy_accuracy": 0.9908333333333333,
-      "medium_accuracy": 0.939,
-      "hard_accuracy": 0.8053333333333333,
+      "accuracy": 0.9143333333333333,
+      "mean_tokens": 3913.0119828603656,
+      "p50_latency_ms": 1945.5861630257023,
+      "p95_latency_ms": 4617.257990296633,
+      "accuracy_std": 0.019616919841881485,
+      "easy_accuracy": 0.9903333333333333,
+      "medium_accuracy": 0.945,
+      "hard_accuracy": 0.8076666666666666,
       "metadata": {
-        "mean_llm_calls": 2.4369444444444444,
-        "mean_verifier_calls": 1.1901666666666666,
-        "mean_repair_calls": 0.2467777777777778,
-        "mean_dag_depth": 2.4369444444444444,
+        "mean_llm_calls": 2.444722222222222,
+        "mean_verifier_calls": 1.1919444444444445,
+        "mean_repair_calls": 0.25277777777777777,
+        "mean_dag_depth": 2.444722222222222,
         "tokens_by_difficulty": {
-          "easy": 3258.798268484364,
-          "medium": 3803.1583411736146,
-          "hard": 4635.601393558384
+          "easy": 3271.514440653932,
+          "medium": 3812.622561862028,
+          "hard": 4654.898946065136
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9138333333333334,
-          "scientific_symbolic": 0.916,
-          "evidence_crosscheck": 0.9053333333333333
+          "code_patch": 0.9233333333333333,
+          "scientific_symbolic": 0.9121666666666667,
+          "evidence_crosscheck": 0.9075
         },
         "tokens_by_domain": {
-          "code_patch": 3820.790132462559,
-          "scientific_symbolic": 3833.2938377222367,
-          "evidence_crosscheck": 4043.4740330315667
+          "code_patch": 3831.0145817205166,
+          "scientific_symbolic": 3849.4558749831153,
+          "evidence_crosscheck": 4058.5654918774653
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1165,33 +1166,33 @@
       "config_id": "S3_GV1_Frontier_ToolVer",
       "label": "GenVerify@1 (Frontier + ToolVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.9165000000000001,
-      "mean_tokens": 3483.7512187348357,
-      "p50_latency_ms": 1895.9436741805891,
-      "p95_latency_ms": 3247.787131170964,
-      "accuracy_std": 0.01996778487894169,
-      "easy_accuracy": 0.9916666666666667,
-      "medium_accuracy": 0.948,
-      "hard_accuracy": 0.8098333333333333,
+      "accuracy": 0.916888888888889,
+      "mean_tokens": 3483.4319357984577,
+      "p50_latency_ms": 1904.2860223298096,
+      "p95_latency_ms": 3240.7022237408373,
+      "accuracy_std": 0.020650356210545062,
+      "easy_accuracy": 0.9911666666666666,
+      "medium_accuracy": 0.9481666666666667,
+      "hard_accuracy": 0.8113333333333334,
       "metadata": {
-        "mean_llm_calls": 2.2087222222222223,
+        "mean_llm_calls": 2.2093333333333334,
         "mean_verifier_calls": 1.0,
-        "mean_repair_calls": 0.20872222222222223,
-        "mean_dag_depth": 2.2087222222222223,
+        "mean_repair_calls": 0.20933333333333334,
+        "mean_dag_depth": 2.2093333333333334,
         "tokens_by_difficulty": {
-          "easy": 3095.768340117872,
-          "medium": 3404.9922463226853,
-          "hard": 3950.4930697639497
+          "easy": 3097.846884394952,
+          "medium": 3431.0187029824865,
+          "hard": 3921.430220017934
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9213333333333333,
-          "scientific_symbolic": 0.9185,
-          "evidence_crosscheck": 0.9096666666666666
+          "code_patch": 0.9216666666666666,
+          "scientific_symbolic": 0.9195,
+          "evidence_crosscheck": 0.9095
         },
         "tokens_by_domain": {
-          "code_patch": 3414.3907899332135,
-          "scientific_symbolic": 3437.5304228612063,
-          "evidence_crosscheck": 3599.3324434100873
+          "code_patch": 3428.333541541095,
+          "scientific_symbolic": 3420.746938490502,
+          "evidence_crosscheck": 3601.2153273637755
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1205,33 +1206,33 @@
       "config_id": "S3_GV3_Frontier_ToolVer",
       "label": "GenVerify@3 (Frontier + ToolVer)",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.9663333333333333,
-      "mean_tokens": 4016.004442357458,
-      "p50_latency_ms": 1893.8698630436706,
-      "p95_latency_ms": 5160.043248136653,
-      "accuracy_std": 0.012505641575140626,
-      "easy_accuracy": 0.9965,
-      "medium_accuracy": 0.9845,
-      "hard_accuracy": 0.918,
+      "accuracy": 0.9681111111111111,
+      "mean_tokens": 4011.1165046772403,
+      "p50_latency_ms": 1891.0687844028275,
+      "p95_latency_ms": 5203.356045436801,
+      "accuracy_std": 0.01206923949397136,
+      "easy_accuracy": 0.9968333333333333,
+      "medium_accuracy": 0.9866666666666667,
+      "hard_accuracy": 0.9208333333333333,
       "metadata": {
-        "mean_llm_calls": 2.552,
-        "mean_verifier_calls": 1.2655555555555555,
-        "mean_repair_calls": 0.28644444444444445,
-        "mean_dag_depth": 2.552,
+        "mean_llm_calls": 2.550777777777778,
+        "mean_verifier_calls": 1.2656666666666667,
+        "mean_repair_calls": 0.2851111111111111,
+        "mean_dag_depth": 2.550777777777778,
         "tokens_by_difficulty": {
-          "easy": 3179.2405224643667,
-          "medium": 3788.2664296892503,
-          "hard": 5080.506374918759
+          "easy": 3172.6550010119454,
+          "medium": 3825.597367149341,
+          "hard": 5035.097145870433
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9688333333333333,
-          "scientific_symbolic": 0.9671666666666666,
+          "code_patch": 0.969,
+          "scientific_symbolic": 0.9723333333333334,
           "evidence_crosscheck": 0.963
         },
         "tokens_by_domain": {
-          "code_patch": 3964.4854520221265,
-          "scientific_symbolic": 3899.341769470047,
-          "evidence_crosscheck": 4184.186105580201
+          "code_patch": 3933.376418787874,
+          "scientific_symbolic": 3924.3027617584107,
+          "evidence_crosscheck": 4175.670333485435
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1245,33 +1246,33 @@
       "config_id": "S4_Debate_Homog_Mid",
       "label": "DebateDAG (Homog 2xMid)",
       "topology_family": "S4_AdversarialDebateDAG",
-      "accuracy": 0.8375000000000001,
-      "mean_tokens": 3917.93341601596,
-      "p50_latency_ms": 1515.5553474445928,
-      "p95_latency_ms": 1918.817361462069,
-      "accuracy_std": 0.02578575624429911,
-      "easy_accuracy": 0.9773333333333334,
-      "medium_accuracy": 0.8805,
-      "hard_accuracy": 0.6546666666666666,
+      "accuracy": 0.8414444444444444,
+      "mean_tokens": 3919.0052293512913,
+      "p50_latency_ms": 1477.6204251559066,
+      "p95_latency_ms": 1875.29092248973,
+      "accuracy_std": 0.025025488939188923,
+      "easy_accuracy": 0.9818333333333333,
+      "medium_accuracy": 0.8843333333333333,
+      "hard_accuracy": 0.6581666666666667,
       "metadata": {
         "mean_llm_calls": 5.0,
         "mean_verifier_calls": 2.0,
-        "mean_repair_calls": 1.0,
+        "mean_repair_calls": 0.19655555555555557,
         "mean_dag_depth": 3.0,
         "tokens_by_difficulty": {
-          "easy": 3599.3687546528017,
-          "medium": 3879.3113234932284,
-          "hard": 4275.12016990185
+          "easy": 3601.3994169029306,
+          "medium": 3877.618889561967,
+          "hard": 4277.997381588975
         },
         "accuracy_by_domain": {
-          "code_patch": 0.843,
-          "scientific_symbolic": 0.8398333333333333,
-          "evidence_crosscheck": 0.8296666666666667
+          "code_patch": 0.8435,
+          "scientific_symbolic": 0.846,
+          "evidence_crosscheck": 0.8348333333333333
         },
         "tokens_by_domain": {
-          "code_patch": 3846.416436739875,
-          "scientific_symbolic": 3815.472152576274,
-          "evidence_crosscheck": 4091.9116587317317
+          "code_patch": 3853.8687432909483,
+          "scientific_symbolic": 3815.3982560973095,
+          "evidence_crosscheck": 4087.748688665615
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1285,33 +1286,33 @@
       "config_id": "S4_Debate_Hetero_MidFrontier",
       "label": "DebateDAG (Hetero Mid+Frontier)",
       "topology_family": "S4_AdversarialDebateDAG",
-      "accuracy": 0.9206111111111112,
-      "mean_tokens": 6524.510695239839,
-      "p50_latency_ms": 2663.599742238641,
-      "p95_latency_ms": 3503.4515360827004,
-      "accuracy_std": 0.018691031477368798,
-      "easy_accuracy": 0.9931666666666666,
-      "medium_accuracy": 0.9541666666666667,
-      "hard_accuracy": 0.8145,
+      "accuracy": 0.9202222222222223,
+      "mean_tokens": 6518.972402874505,
+      "p50_latency_ms": 2561.005948783223,
+      "p95_latency_ms": 3367.2908831048926,
+      "accuracy_std": 0.019041765975815913,
+      "easy_accuracy": 0.9948333333333333,
+      "medium_accuracy": 0.9551666666666667,
+      "hard_accuracy": 0.8106666666666666,
       "metadata": {
         "mean_llm_calls": 5.0,
         "mean_verifier_calls": 2.0,
-        "mean_repair_calls": 1.0,
+        "mean_repair_calls": 0.13255555555555557,
         "mean_dag_depth": 3.0,
         "tokens_by_difficulty": {
-          "easy": 6129.01277945228,
-          "medium": 6469.282813360775,
-          "hard": 6975.236492906463
+          "easy": 6128.567387203274,
+          "medium": 6457.086377860015,
+          "hard": 6971.26344356023
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9285,
-          "scientific_symbolic": 0.923,
-          "evidence_crosscheck": 0.9103333333333333
+          "code_patch": 0.9216666666666666,
+          "scientific_symbolic": 0.9245,
+          "evidence_crosscheck": 0.9145
         },
         "tokens_by_domain": {
-          "code_patch": 6450.039362045653,
-          "scientific_symbolic": 6419.3147708714505,
-          "evidence_crosscheck": 6704.177952802416
+          "code_patch": 6446.587660094486,
+          "scientific_symbolic": 6411.441057112932,
+          "evidence_crosscheck": 6698.888491416099
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1325,33 +1326,33 @@
       "config_id": "S4_Debate_Hetero_ToolJudge",
       "label": "DebateDAG (Frontier+Reasoning + ToolJudge)",
       "topology_family": "S4_AdversarialDebateDAG",
-      "accuracy": 0.9750555555555553,
-      "mean_tokens": 8875.37734729781,
-      "p50_latency_ms": 3699.3857618384254,
-      "p95_latency_ms": 5068.593300086215,
-      "accuracy_std": 0.011319455203013484,
-      "easy_accuracy": 0.9986666666666667,
-      "medium_accuracy": 0.99,
-      "hard_accuracy": 0.9365,
+      "accuracy": 0.9742222222222222,
+      "mean_tokens": 8877.488113807893,
+      "p50_latency_ms": 3601.426931940925,
+      "p95_latency_ms": 4937.878647311177,
+      "accuracy_std": 0.011592275250871002,
+      "easy_accuracy": 0.999,
+      "medium_accuracy": 0.9928333333333333,
+      "hard_accuracy": 0.9308333333333333,
       "metadata": {
         "mean_llm_calls": 5.0,
         "mean_verifier_calls": 2.0,
-        "mean_repair_calls": 1.0,
+        "mean_repair_calls": 0.0651111111111111,
         "mean_dag_depth": 3.0,
         "tokens_by_difficulty": {
-          "easy": 8534.14060704429,
-          "medium": 8810.60466222229,
-          "hard": 9281.386772626858
+          "easy": 8534.31434472519,
+          "medium": 8817.571132155372,
+          "hard": 9280.578864543117
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9778333333333333,
-          "scientific_symbolic": 0.9778333333333333,
-          "evidence_crosscheck": 0.9695
+          "code_patch": 0.9761666666666666,
+          "scientific_symbolic": 0.976,
+          "evidence_crosscheck": 0.9705
         },
         "tokens_by_domain": {
-          "code_patch": 8809.195632695186,
-          "scientific_symbolic": 8760.427598643626,
-          "evidence_crosscheck": 9056.508810554626
+          "code_patch": 8805.705161932568,
+          "scientific_symbolic": 8766.79404886587,
+          "evidence_crosscheck": 9059.96513062524
         },
         "router_tier_allocation": {},
         "tier3_shortcircuit_rate": 0.0
@@ -1365,43 +1366,43 @@
       "config_id": "S5_Router_Lite",
       "label": "ParetoRouter-Lite",
       "topology_family": "S5_ParetoAdaptiveRouter",
-      "accuracy": 0.8488333333333332,
-      "mean_tokens": 1139.0250535990726,
-      "p50_latency_ms": 445.1164740965339,
-      "p95_latency_ms": 1855.3747861840718,
-      "accuracy_std": 0.02627583734883803,
-      "easy_accuracy": 0.9696666666666667,
-      "medium_accuracy": 0.8676666666666667,
-      "hard_accuracy": 0.7091666666666666,
+      "accuracy": 0.8460000000000001,
+      "mean_tokens": 1130.920855502337,
+      "p50_latency_ms": 445.80978999209947,
+      "p95_latency_ms": 1838.4472731357284,
+      "accuracy_std": 0.021769805453425283,
+      "easy_accuracy": 0.9728333333333333,
+      "medium_accuracy": 0.8636666666666667,
+      "hard_accuracy": 0.7015,
       "metadata": {
-        "mean_llm_calls": 1.4734444444444443,
-        "mean_verifier_calls": 0.09616666666666666,
-        "mean_repair_calls": 0.19922222222222222,
-        "mean_dag_depth": 1.3623333333333334,
+        "mean_llm_calls": 1.4677222222222222,
+        "mean_verifier_calls": 0.09361111111111112,
+        "mean_repair_calls": 0.1947222222222222,
+        "mean_dag_depth": 1.3566111111111112,
         "tokens_by_difficulty": {
-          "easy": 445.9785816603268,
-          "medium": 876.6942648055202,
-          "hard": 2094.402314331371
+          "easy": 450.2932781431816,
+          "medium": 866.048869239612,
+          "hard": 2076.420419124218
         },
         "accuracy_by_domain": {
-          "code_patch": 0.828,
-          "scientific_symbolic": 0.8273333333333334,
-          "evidence_crosscheck": 0.8911666666666667
+          "code_patch": 0.8251666666666667,
+          "scientific_symbolic": 0.8196666666666667,
+          "evidence_crosscheck": 0.8931666666666667
         },
         "tokens_by_domain": {
-          "code_patch": 870.2582545748834,
-          "scientific_symbolic": 866.4501472379832,
-          "evidence_crosscheck": 1680.366758984352
+          "code_patch": 863.0257115636524,
+          "scientific_symbolic": 848.3782953727925,
+          "evidence_crosscheck": 1681.358559570566
         },
         "router_tier_allocation": {
           "easy": {
-            "tier1_fast": 0.9463333333333334,
-            "tier2_verified": 0.05366666666666667,
+            "tier1_fast": 0.943,
+            "tier2_verified": 0.057,
             "tier3_hetero_debate": 0.0
           },
           "medium": {
-            "tier1_fast": 0.5195,
-            "tier2_verified": 0.4805,
+            "tier1_fast": 0.5188333333333334,
+            "tier2_verified": 0.4811666666666667,
             "tier3_hetero_debate": 0.0
           },
           "hard": {
@@ -1410,7 +1411,7 @@
             "tier3_hetero_debate": 0.3333333333333333
           }
         },
-        "tier3_shortcircuit_rate": 0.3135
+        "tier3_shortcircuit_rate": 0.295
       },
       "is_pareto_2d": true,
       "is_static_pareto_2d": false,
@@ -1421,52 +1422,52 @@
       "config_id": "S5_Router_Eco",
       "label": "ParetoRouter-Eco",
       "topology_family": "S5_ParetoAdaptiveRouter",
-      "accuracy": 0.9134444444444446,
-      "mean_tokens": 1666.4251593688462,
-      "p50_latency_ms": 704.7233992583901,
-      "p95_latency_ms": 2404.6253513439815,
-      "accuracy_std": 0.021161261243806035,
-      "easy_accuracy": 0.9838333333333333,
-      "medium_accuracy": 0.9308333333333333,
-      "hard_accuracy": 0.8256666666666667,
+      "accuracy": 0.9142222222222222,
+      "mean_tokens": 1678.5014507456779,
+      "p50_latency_ms": 721.7125427592291,
+      "p95_latency_ms": 2410.964992035557,
+      "accuracy_std": 0.020459249019275427,
+      "easy_accuracy": 0.9866666666666667,
+      "medium_accuracy": 0.9383333333333334,
+      "hard_accuracy": 0.8176666666666667,
       "metadata": {
-        "mean_llm_calls": 1.795388888888889,
-        "mean_verifier_calls": 0.15233333333333332,
-        "mean_repair_calls": 0.1676111111111111,
-        "mean_dag_depth": 1.4451666666666667,
+        "mean_llm_calls": 1.8123888888888888,
+        "mean_verifier_calls": 0.161,
+        "mean_repair_calls": 0.16394444444444445,
+        "mean_dag_depth": 1.4634444444444445,
         "tokens_by_difficulty": {
-          "easy": 515.1540197716829,
-          "medium": 1569.742052511733,
-          "hard": 2914.3794058231233
+          "easy": 547.7165431250737,
+          "medium": 1572.6020270096008,
+          "hard": 2915.1857821023586
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9248333333333333,
-          "scientific_symbolic": 0.8903333333333333,
-          "evidence_crosscheck": 0.9251666666666667
+          "code_patch": 0.9271666666666667,
+          "scientific_symbolic": 0.8856666666666667,
+          "evidence_crosscheck": 0.9298333333333333
         },
         "tokens_by_domain": {
-          "code_patch": 1544.5322053737934,
-          "scientific_symbolic": 1153.8836144718493,
-          "evidence_crosscheck": 2300.859658260896
+          "code_patch": 1603.688631737494,
+          "scientific_symbolic": 1134.862848777646,
+          "evidence_crosscheck": 2296.9528717218936
         },
         "router_tier_allocation": {
           "easy": {
-            "tier1_fast": 0.8821666666666667,
-            "tier2_verified": 0.11783333333333333,
-            "tier3_hetero_debate": 0.0
+            "tier1_fast": 0.85,
+            "tier2_verified": 0.14966666666666667,
+            "tier3_hetero_debate": 0.0003333333333333333
           },
           "medium": {
-            "tier1_fast": 0.4595,
-            "tier2_verified": 0.20016666666666666,
-            "tier3_hetero_debate": 0.3403333333333333
+            "tier1_fast": 0.448,
+            "tier2_verified": 0.21266666666666667,
+            "tier3_hetero_debate": 0.3393333333333333
           },
           "hard": {
             "tier1_fast": 0.0,
-            "tier2_verified": 0.2896666666666667,
-            "tier3_hetero_debate": 0.7103333333333334
+            "tier2_verified": 0.29283333333333333,
+            "tier3_hetero_debate": 0.7071666666666667
           }
         },
-        "tier3_shortcircuit_rate": 0.39958756345177665
+        "tier3_shortcircuit_rate": 0.3934086928832988
       },
       "is_pareto_2d": true,
       "is_static_pareto_2d": false,
@@ -1477,52 +1478,52 @@
       "config_id": "S5_Router_Balanced",
       "label": "ParetoRouter-Balanced",
       "topology_family": "S5_ParetoAdaptiveRouter",
-      "accuracy": 0.9238888888888888,
-      "mean_tokens": 1959.9904179959678,
-      "p50_latency_ms": 757.934384428188,
-      "p95_latency_ms": 2311.5070542935932,
-      "accuracy_std": 0.01847638304067166,
-      "easy_accuracy": 0.9813333333333333,
-      "medium_accuracy": 0.931,
-      "hard_accuracy": 0.8593333333333333,
+      "accuracy": 0.9344444444444443,
+      "mean_tokens": 2061.8939689064696,
+      "p50_latency_ms": 851.7972356866517,
+      "p95_latency_ms": 2392.8162309699565,
+      "accuracy_std": 0.016450146128358385,
+      "easy_accuracy": 0.9898333333333333,
+      "medium_accuracy": 0.9573333333333334,
+      "hard_accuracy": 0.8561666666666666,
       "metadata": {
-        "mean_llm_calls": 1.7722222222222221,
-        "mean_verifier_calls": 0.152,
-        "mean_repair_calls": 0.14994444444444444,
-        "mean_dag_depth": 1.421888888888889,
+        "mean_llm_calls": 1.89,
+        "mean_verifier_calls": 0.1796111111111111,
+        "mean_repair_calls": 0.1645,
+        "mean_dag_depth": 1.5397777777777777,
         "tokens_by_difficulty": {
-          "easy": 529.2795108141647,
-          "medium": 1865.7323509290052,
-          "hard": 3484.959392244734
+          "easy": 686.8578567119426,
+          "medium": 2001.7111020786415,
+          "hard": 3497.112947928826
         },
         "accuracy_by_domain": {
-          "code_patch": 0.931,
-          "scientific_symbolic": 0.8916666666666667,
-          "evidence_crosscheck": 0.949
+          "code_patch": 0.9465,
+          "scientific_symbolic": 0.9056666666666666,
+          "evidence_crosscheck": 0.9511666666666667
         },
         "tokens_by_domain": {
-          "code_patch": 1828.9393690177571,
-          "scientific_symbolic": 1227.3180872905732,
-          "evidence_crosscheck": 2823.7137976795734
+          "code_patch": 1963.3832173313367,
+          "scientific_symbolic": 1320.3872081204192,
+          "evidence_crosscheck": 2901.9114812676535
         },
         "router_tier_allocation": {
           "easy": {
-            "tier1_fast": 0.8868333333333334,
-            "tier2_verified": 0.11266666666666666,
-            "tier3_hetero_debate": 0.0005
+            "tier1_fast": 0.7403333333333333,
+            "tier2_verified": 0.259,
+            "tier3_hetero_debate": 0.0006666666666666666
           },
           "medium": {
-            "tier1_fast": 0.471,
-            "tier2_verified": 0.1875,
-            "tier3_hetero_debate": 0.3415
+            "tier1_fast": 0.39,
+            "tier2_verified": 0.2628333333333333,
+            "tier3_hetero_debate": 0.3471666666666667
           },
           "hard": {
             "tier1_fast": 0.0,
-            "tier2_verified": 0.291,
-            "tier3_hetero_debate": 0.709
+            "tier2_verified": 0.2971666666666667,
+            "tier3_hetero_debate": 0.7028333333333333
           }
         },
-        "tier3_shortcircuit_rate": 0.4765302886140184
+        "tier3_shortcircuit_rate": 0.4779505076142132
       },
       "is_pareto_2d": true,
       "is_static_pareto_2d": false,
@@ -1533,44 +1534,44 @@
       "config_id": "S5_Router_Strict",
       "label": "ParetoRouter-Strict",
       "topology_family": "S5_ParetoAdaptiveRouter",
-      "accuracy": 0.9585000000000001,
-      "mean_tokens": 3309.780681836884,
-      "p50_latency_ms": 1671.1247363370499,
-      "p95_latency_ms": 3592.9217761393147,
-      "accuracy_std": 0.014505504199314088,
-      "easy_accuracy": 0.9863333333333333,
-      "medium_accuracy": 0.9605,
-      "hard_accuracy": 0.9286666666666666,
+      "accuracy": 0.9638888888888889,
+      "mean_tokens": 3562.7406373950344,
+      "p50_latency_ms": 1792.21573021228,
+      "p95_latency_ms": 3615.214154011815,
+      "accuracy_std": 0.015034150757147922,
+      "easy_accuracy": 0.994,
+      "medium_accuracy": 0.9718333333333333,
+      "hard_accuracy": 0.9258333333333333,
       "metadata": {
-        "mean_llm_calls": 1.8260555555555555,
-        "mean_verifier_calls": 0.22777777777777777,
-        "mean_repair_calls": 0.09372222222222222,
-        "mean_dag_depth": 1.3794444444444445,
+        "mean_llm_calls": 1.986388888888889,
+        "mean_verifier_calls": 0.2718333333333333,
+        "mean_repair_calls": 0.09888888888888889,
+        "mean_dag_depth": 1.5381666666666667,
         "tokens_by_difficulty": {
-          "easy": 1239.9634922776015,
-          "medium": 3049.4008283826242,
-          "hard": 5639.977724850426
+          "easy": 1767.1679666595626,
+          "medium": 3312.175637794117,
+          "hard": 5608.878307731422
         },
         "accuracy_by_domain": {
-          "code_patch": 0.9635,
-          "scientific_symbolic": 0.9438333333333333,
-          "evidence_crosscheck": 0.9681666666666666
+          "code_patch": 0.966,
+          "scientific_symbolic": 0.9635,
+          "evidence_crosscheck": 0.9621666666666666
         },
         "tokens_by_domain": {
-          "code_patch": 2950.2656573661197,
-          "scientific_symbolic": 2495.7264037467794,
-          "evidence_crosscheck": 4483.349984397754
+          "code_patch": 3238.622550091926,
+          "scientific_symbolic": 2996.5619115146555,
+          "evidence_crosscheck": 4453.037450578519
         },
         "router_tier_allocation": {
           "easy": {
-            "tier1_fast": 0.5913333333333334,
-            "tier2_verified": 0.4076666666666667,
-            "tier3_hetero_debate": 0.001
+            "tier1_fast": 0.36,
+            "tier2_verified": 0.6388333333333334,
+            "tier3_hetero_debate": 0.0011666666666666668
           },
           "medium": {
-            "tier1_fast": 0.24133333333333334,
-            "tier2_verified": 0.41983333333333334,
-            "tier3_hetero_debate": 0.3388333333333333
+            "tier1_fast": 0.149,
+            "tier2_verified": 0.5075,
+            "tier3_hetero_debate": 0.3435
           },
           "hard": {
             "tier1_fast": 0.0,
@@ -1578,7 +1579,7 @@
             "tier3_hetero_debate": 1.0
           }
         },
-        "tier3_shortcircuit_rate": 0.5090185346436124
+        "tier3_shortcircuit_rate": 0.5135101636093208
       },
       "is_pareto_2d": true,
       "is_static_pareto_2d": false,

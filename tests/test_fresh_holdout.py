@@ -3,8 +3,8 @@ from datetime import datetime
 
 import pytest
 
+from crossverify.holdout import build_fresh_holdout_bank as build
 from crossverify.live_suite import build_live_evaluation_suite
-from scripts.build_fresh_holdout import build
 from scripts import run_fresh_holdout as fresh
 
 

@@ -8,13 +8,13 @@ Outputs:
 
 from __future__ import annotations
 
+import argparse
 import json
-import os
 import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -22,6 +22,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+from crossverify import __version__ as CROSSVERIFY_VERSION
 
 from crossverify.markov_theory import MarkovVerifierChain, VerificationParams
 from crossverify.pareto import (
@@ -93,7 +95,11 @@ def run_markov_theory_validation(
     }
 
 
-def main(n_seeds: int = 100) -> Dict[str, Any]:
+def main(
+    n_seeds: int = 100,
+    dry_run: bool = False,
+    output_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     t_start = time.perf_counter()
     suite = build_benchmark_suite()
     suite_summary = summarize_benchmark_suite(suite)
@@ -121,7 +127,7 @@ def main(n_seeds: int = 100) -> Dict[str, Any]:
         tier3_total = 0
 
         for s in range(n_seeds):
-            rng = np.random.default_rng(202600 + cfg_idx * 97 + s)
+            rng = np.random.default_rng(np.random.SeedSequence([202600, cfg_idx, s]))
             correct_this_seed = 0
             for task in suite:
                 tr = cfg.run_task(task, backend, rng)
@@ -289,12 +295,8 @@ def main(n_seeds: int = 100) -> Dict[str, Any]:
     markov_val = run_markov_theory_validation(suite, backend, configs, raw_records)
     elapsed_s = time.perf_counter() - t_start
 
-    out_dir = ROOT / "results"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+    out_dir = Path(output_dir) if output_dir is not None else (ROOT / "results")
     df = pd.DataFrame(csv_rows)
-    csv_path = out_dir / "topology_comparison.csv"
-    df.to_csv(csv_path, index=False)
 
     budget_recommendations = {
         f"budget_{b}_tok": (
@@ -307,7 +309,12 @@ def main(n_seeds: int = 100) -> Dict[str, Any]:
 
     summary_payload = {
         "benchmark_name": "CrossVerify-Bench",
-        "version": "0.2.0",
+        "version": CROSSVERIFY_VERSION,
+        "seed_protocol": "np.random.SeedSequence([202600, cfg_idx, seed_idx]) (zero cross-config overlap)",
+        "confidence_modeling_note": (
+            "CalibratedReplayBackend uses synthetic confidence separation (Cohen's d ~ 2.0, "
+            "AUROC ~ 0.92) between correct and incorrect draws."
+        ),
         "n_configurations": len(config_points),
         "n_seeds": n_seeds,
         "elapsed_seconds": round(elapsed_s, 3),
@@ -331,9 +338,13 @@ def main(n_seeds: int = 100) -> Dict[str, Any]:
         "configurations": [raw_records[p.config_id] for p in config_points],
     }
 
-    json_path = out_dir / "crossverify_pareto_benchmark.json"
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(summary_payload, f, indent=2)
+    if not dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = out_dir / "topology_comparison.csv"
+        df.to_csv(csv_path, index=False)
+        json_path = out_dir / "crossverify_pareto_benchmark.json"
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(summary_payload, f, indent=2)
 
     print(f"=== CrossVerify-Bench Completed in {elapsed_s:.2f}s ({len(config_points)} configs x 180 tasks x {n_seeds} seeds) ===")
     print(f"2D Hypervolume: Static={hv2_static:.4f} -> Global={hv2_all:.4f} (+{(hv2_all/hv2_static - 1)*100:.2f}%)")
@@ -355,4 +366,9 @@ def main(n_seeds: int = 100) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--n-seeds", type=int, default=100, help="Number of random seeds per config.")
+    ap.add_argument("--dry-run", action="store_true", help="Run without writing results files.")
+    ap.add_argument("--output-dir", type=Path, default=None, help="Optional output directory.")
+    cli_args = ap.parse_args()
+    main(n_seeds=cli_args.n_seeds, dry_run=cli_args.dry_run, output_dir=cli_args.output_dir)

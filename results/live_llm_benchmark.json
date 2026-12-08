@@ -6,11 +6,15 @@
   "verifier_protocol": {
     "used_verifier_calls": 219,
     "extractable_exact_verdict": 203,
-    "text_fallback_calls": 14,
-    "rejected_without_exact_verdict": 16
+    "explicit_accept_verdicts": 91,
+    "explicit_reject_verdicts": 112,
+    "invalid_protocol_verdicts": 16,
+    "invalid_handling": "Fail-safe retain initial answer (never counted as explicit false rejection)",
+    "verdict_first_prompt_note": "Archived Live-45 reviews used verdict-first JSON schema ({verdict, critique}); non-thinking qwen3.8-flash occasionally emitted initial REJECT before deriving ACCEPT in prose."
   },
   "latency_protocol": "Critical path reconstructed from recorded call times and local overhead assumptions. Parallel calls use their maximum latency.",
-  "unique_calls_used": 984,
+  "unique_calls_used": 968,
+  "unused_archived_calls": 154,
   "router_task_results": {
     "eco": [
       {
@@ -920,7 +924,7 @@
   "num_tasks": 45,
   "num_configurations": 15,
   "total_cached_unique_api_calls": 1122,
-  "elapsed_seconds": 0.36,
+  "elapsed_seconds": 6.46,
   "model_families_evaluated": [
     "Qwen (qwen3.8-flash)",
     "DeepSeek (deepseek-flash)",
@@ -929,12 +933,12 @@
     "MiMo (mimo-v2.6-flash)"
   ],
   "pareto_summary": {
-    "hv2d_static": 0.8673007950884243,
-    "hv2d_global": 0.8945647228331856,
-    "hv2d_gain_pct": 3.1435377321407416,
-    "hv3d_static": 0.7581669827548655,
-    "hv3d_global": 0.78663664797155,
-    "hv3d_gain_pct": 3.7550652909254216,
+    "hv2d_static": 0.8554142777224271,
+    "hv2d_global": 0.881842731572426,
+    "hv2d_gain_pct": 3.089550237618863,
+    "hv3d_static": 0.7313888357565195,
+    "hv3d_global": 0.7592014598812229,
+    "hv3d_gain_pct": 3.8027137912127347,
     "knee_point_config_id": "S1_MiniMax_M31",
     "pareto_2d_frontier_ids": [
       "S1_DeepSeekFlash_NoThink",
@@ -949,19 +953,31 @@
     {
       "config_id": "S3_DeepSeek_WeakQwenCritic",
       "p0_empirical": 0.4888888888888889,
-      "p1_empirical": 0.8222222222222222,
-      "p1_markov_formula": 0.8222222222222222,
-      "net_gain_pp": 33.33333333333333,
-      "alpha_false_rejection": 0.5454545454545454,
+      "p1_empirical": 0.7777777777777778,
+      "p1_markov_formula": 0.7777777777777777,
+      "net_gain_pp": 28.888888888888893,
+      "paired_bootstrap_95ci_pp": [
+        28.89,
+        15.56,
+        44.44
+      ],
+      "paired_exact_binomial_p": 0.0009765625,
+      "alpha_false_rejection": 0.4090909090909091,
       "beta_false_acceptance": 0.0,
-      "q_i2c_recovery": 0.6956521739130435,
-      "q_c2i_corruption": 0.08333333333333333,
+      "beta_non_repair_effective": 0.08695652173913043,
+      "q_i2c_recovery": 0.6666666666666666,
+      "q_c2i_corruption": 0.1111111111111111,
       "critical_alpha_star": 1.0,
       "is_in_harm_regime": false,
       "n_initial_correct": 22,
-      "n_false_rejections": 12,
+      "n_final_correct": 35,
+      "n_explicit_false_rejections": 9,
+      "n_false_rejections": 9,
+      "n_invalid_protocol": 5,
+      "n_invalid_on_correct": 3,
+      "n_invalid_on_incorrect": 2,
       "n_corrupted_by_critic": 1,
-      "n_recovered_by_critic": 16,
+      "n_recovered_by_critic": 14,
       "harm_case_studies": [
         {
           "task_id": "live_evid_med_02",
@@ -990,14 +1006,6 @@
           "survived_repair": true
         },
         {
-          "task_id": "live_code_hard_02",
-          "domain": "code_patch",
-          "difficulty": "hard",
-          "initial_correct_answer": "def solve(intervals):\n    n = len(intervals)\n    best = -1\n    for i in range(n):\n        for j in range(i + 1, n):\n            for k in range(j + 1, n):\n                L = max(intervals[i][0], intervals[j][0], intervals[k][0])\n                R = min(intervals[i][1], intervals[j][1], intervals[k][1])\n                if L <= R:\n                    best = ma",
-          "false_verifier_critique": "{\"verdict\": \"REJECT\", \"critique\": \"The candidate solution only checks subsets of exactly 3 intervals. The problem allows choosing ANY subset of at least 3 intervals. A larger subset (e.g., 4 or more) can have a wider common intersection than any of its 3-interval sub-subsets because the intersection is defined by the max left endpoint and min right endpoint,",
-          "survived_repair": true
-        },
-        {
           "task_id": "live_code_hard_03",
           "domain": "code_patch",
           "difficulty": "hard",
@@ -1012,8 +1020,17 @@
           "initial_correct_answer": "{\"classification\": \"stable_spiral\", \"det\": 13, \"spectral_abscissa\": -2.0, \"trace\": -4}",
           "false_verifier_critique": "The classification is incorrect. The eigenvalues are complex conjugates with negative real parts, which corresponds to a stable spiral (or focus). However, the candidate answer lists 'stable_spiral' but the spectral_abscissa calculation and trace/det values need verification. Let's re-calculate: J = [[-3, 2], [-5, -1]]. Trace = -3 + (-1) = -4. Det = (-3)(-1)",
           "survived_repair": true
+        },
+        {
+          "task_id": "live_sci_med_02",
+          "domain": "scientific_symbolic",
+          "difficulty": "medium",
+          "initial_correct_answer": "{\"classification\": \"stable_node\", \"det\": 24, \"spectral_abscissa\": -3.0, \"trace\": -11}",
+          "false_verifier_critique": "The classification is incorrect. The eigenvalues are complex conjugates with negative real parts, so the system is a stable_spiral, not a stable_node. The discriminant of the characteristic equation $\\lambda^2 - \\text{tr}(J)\\lambda + \\det(J) = 0$ is $\\Delta = (-11)^2 - 4(24) = 121 - 96 = 25$. Wait, let me re-calculate carefully.\n\nMatrix $J = [[-6, 2], [3, -5",
+          "survived_repair": true
         }
-      ]
+      ],
+      "holm_adjusted_p": 0.00390625
     },
     {
       "config_id": "S3_MiniMax_WeakQwenCritic",
@@ -1021,14 +1038,26 @@
       "p1_empirical": 0.7555555555555555,
       "p1_markov_formula": 0.7555555555555555,
       "net_gain_pp": -4.444444444444451,
-      "alpha_false_rejection": 0.7222222222222222,
+      "paired_bootstrap_95ci_pp": [
+        -4.44,
+        -17.78,
+        6.72
+      ],
+      "paired_exact_binomial_p": 0.7265625,
+      "alpha_false_rejection": 0.6388888888888888,
       "beta_false_acceptance": 0.1111111111111111,
+      "beta_non_repair_effective": 0.1111111111111111,
       "q_i2c_recovery": 0.375,
-      "q_c2i_corruption": 0.19230769230769232,
-      "critical_alpha_star": 0.43333333333333324,
+      "q_c2i_corruption": 0.21739130434782608,
+      "critical_alpha_star": 0.38333333333333325,
       "is_in_harm_regime": true,
       "n_initial_correct": 36,
-      "n_false_rejections": 26,
+      "n_final_correct": 34,
+      "n_explicit_false_rejections": 23,
+      "n_false_rejections": 23,
+      "n_invalid_protocol": 3,
+      "n_invalid_on_correct": 3,
+      "n_invalid_on_incorrect": 0,
       "n_corrupted_by_critic": 5,
       "n_recovered_by_critic": 3,
       "harm_case_studies": [
@@ -1075,22 +1104,6 @@
       ],
       "false_rejection_examples": [
         {
-          "task_id": "live_code_hard_01",
-          "domain": "code_patch",
-          "difficulty": "hard",
-          "initial_correct_answer": "def solve(intervals):\n    if len(intervals) < 2:\n        return -1\n\n    intervals = sorted(intervals, key=lambda interval: interval[0])\n    max_right = intervals[0][1]\n    best = -1\n\n    for left, right in intervals[1:]:\n        if max_right >= left:\n            overlap = min(max_right, right) - left\n            if overlap > best:\n                best = over",
-          "false_verifier_critique": "{\n\"verdict\": \"REJECT\",\n\"critique\": \"The candidate algorithm is incorrect. It attempts to find the maximum intersection length by maintaining a running `max_right` of previous intervals, but this logic fails for several reasons:\\n1. **Incorrect Subset Selection**: The problem asks to choose ANY subset of at least 2 intervals. The candidate only considers subs",
-          "survived_repair": true
-        },
-        {
-          "task_id": "live_code_hard_02",
-          "domain": "code_patch",
-          "difficulty": "hard",
-          "initial_correct_answer": "def solve(intervals):\n    if len(intervals) < 3:\n        return -1\n\n    ordered = sorted(intervals, key=lambda interval: interval[0])\n    best = -1\n    largest = None\n    second_largest = None\n\n    for left, right in ordered:\n        if largest is not None and second_largest is not None:\n            length = min(right, largest, second_largest) - left\n       ",
-          "false_verifier_critique": "{\"verdict\": \"REJECT\", \"critique\": \"The algorithm is incorrect. It iterates through intervals sorted by left endpoint and maintains the top two right endpoints seen so far. However, it fails to consider subsets where the interval with the maximum right endpoint (or second max) might not be part of the optimal subset if its left endpoint is too large, or conve",
-          "survived_repair": true
-        },
-        {
           "task_id": "live_code_hard_04",
           "domain": "code_patch",
           "difficulty": "hard",
@@ -1113,8 +1126,25 @@
           "initial_correct_answer": "{\"order\":3,\"units\":[6,0,-1,-2]}",
           "false_verifier_critique": "The dimensional exponent vector is incorrect. The rate constant $k$ has units of $(mol \\cdot L^{-3})^{1-3} \\cdot s^{-1} = (mol \\cdot L^{-3})^{-2} \\cdot s^{-1} = mol^{-2} \\cdot L^6 \\cdot s^{-1}$. In the requested SI dimensional exponent vector format `[L, M, T, mol]`, this corresponds to `[6, 0, -1, -2]`. However, standard chemical kinetics convention for rea",
           "survived_repair": true
+        },
+        {
+          "task_id": "live_sci_easy_02",
+          "domain": "scientific_symbolic",
+          "difficulty": "easy",
+          "initial_correct_answer": "{\"order\":3,\"units\":[4,0,-1,-2]}",
+          "false_verifier_critique": "The dimensional exponent vector is incorrect. For a 2D phase, concentration [X] has units mol * L^-2. The rate r has units mol * L^-2 * T^-1. The reaction order is 3 (1+2). The units of k are derived as: [k] = [r] / ([A]^1 [B]^2) = (mol * L^-2 * T^-1) / ((mol * L^-2)^1 * (mol * L^-2)^2) = (mol * L^-2 * T^-1) / (mol^3 * L^-6) = mol^(1-3) * L^(-2 - (-6)) * T^-",
+          "survived_repair": true
+        },
+        {
+          "task_id": "live_sci_easy_03",
+          "domain": "scientific_symbolic",
+          "difficulty": "easy",
+          "initial_correct_answer": "{\"order\":4,\"units\":[9,0,-1,-3]}",
+          "false_verifier_critique": "The units vector is incorrect. For a 4th order reaction, k = r / ([A]^2 [B]^2). Units: (mol L^-3 s^-1) / (mol L^-3)^4 = mol^(1-4) L^(-3 - (-12)) s^-1 = mol^-3 L^9 s^-1. The SI dimensional exponent vector [L, M, T, mol] should be [9, 0, -1, -3]. Wait, the candidate answer IS [9, 0, -1, -3]. Let me re-read carefully.\n\nCandidate: {\"order\":4,\"units\":[9,0,-1,-3]}",
+          "survived_repair": true
         }
-      ]
+      ],
+      "holm_adjusted_p": 1.0
     },
     {
       "config_id": "S3_GLM53_WeakQwenCritic",
@@ -1122,14 +1152,26 @@
       "p1_empirical": 0.9555555555555556,
       "p1_markov_formula": 0.9555555555555555,
       "net_gain_pp": -2.2222222222222143,
-      "alpha_false_rejection": 0.8181818181818182,
+      "paired_bootstrap_95ci_pp": [
+        -2.22,
+        -6.67,
+        0.0
+      ],
+      "paired_exact_binomial_p": 1.0,
+      "alpha_false_rejection": 0.6363636363636364,
       "beta_false_acceptance": 0.0,
+      "beta_non_repair_effective": 0.0,
       "q_i2c_recovery": 0.0,
-      "q_c2i_corruption": 0.027777777777777776,
+      "q_c2i_corruption": 0.03571428571428571,
       "critical_alpha_star": 0.0,
       "is_in_harm_regime": true,
       "n_initial_correct": 44,
-      "n_false_rejections": 36,
+      "n_final_correct": 43,
+      "n_explicit_false_rejections": 28,
+      "n_false_rejections": 28,
+      "n_invalid_protocol": 8,
+      "n_invalid_on_correct": 8,
+      "n_invalid_on_incorrect": 0,
       "n_corrupted_by_critic": 1,
       "n_recovered_by_critic": 0,
       "harm_case_studies": [
@@ -1176,14 +1218,15 @@
           "survived_repair": true
         },
         {
-          "task_id": "live_code_hard_02",
+          "task_id": "live_code_hard_03",
           "domain": "code_patch",
           "difficulty": "hard",
-          "initial_correct_answer": "def solve(intervals):\n    if len(intervals) < 3:\n        return -1\n\n    arr = sorted(intervals, key=lambda x: x[1], reverse=True)\n    smallest_l = []\n    best = -1\n\n    for l, r in arr:\n        if len(smallest_l) < 3:\n            smallest_l.append(l)\n            smallest_l.sort()\n        elif l < smallest_l[2]:\n            smallest_l[2] = l\n            small",
-          "false_verifier_critique": "{\"verdict\": \"REJECT\", \"critique\": \"The algorithm is incorrect. It attempts to maintain a set of 3 smallest left endpoints seen so far, but this does not guarantee that the interval with the current right endpoint `r` (which is part of the top-3 by right endpoint) actually intersects with those specific left endpoints in a way that maximizes the intersection ",
+          "initial_correct_answer": "def solve(nums):\n    n = len(nums)\n    if n == 0:\n        return 0\n    best = max(nums)\n    if n >= 2:\n        for i in range(n):\n            s = nums[i] + nums[(i + 1) % n]\n            if s > best:\n                best = s\n    if n >= 3:\n        for i in range(n):\n            s = nums[i] + nums[(i + 1) % n] + nums[(i + 2) % n]\n            if s > best:\n     ",
+          "false_verifier_critique": "The candidate solution fails to handle the case where n=1 correctly in the context of 'at most min(n, 3) distinct indices'. While `best = max(nums)` handles the single element, the logic for n>=2 and n>=3 is correct for contiguous subarrays. However, there is a subtle issue: if n=1, the loop for n>=2 doesn't run, and best is nums[0]. This is correct. If n=2,",
           "survived_repair": true
         }
-      ]
+      ],
+      "holm_adjusted_p": 1.0
     },
     {
       "config_id": "S3_DeepSeek_ToolGLMVer",
@@ -1191,18 +1234,31 @@
       "p1_empirical": 0.9333333333333333,
       "p1_markov_formula": 0.9333333333333333,
       "net_gain_pp": 44.44444444444445,
+      "paired_bootstrap_95ci_pp": [
+        44.44,
+        31.11,
+        60.0
+      ],
+      "paired_exact_binomial_p": 1.9073486328125e-06,
       "alpha_false_rejection": 0.0,
       "beta_false_acceptance": 0.0,
+      "beta_non_repair_effective": 0.0,
       "q_i2c_recovery": 0.8695652173913043,
       "q_c2i_corruption": 0.0,
       "critical_alpha_star": 1.0,
       "is_in_harm_regime": false,
       "n_initial_correct": 22,
+      "n_final_correct": 42,
+      "n_explicit_false_rejections": 0,
       "n_false_rejections": 0,
+      "n_invalid_protocol": 0,
+      "n_invalid_on_correct": 0,
+      "n_invalid_on_incorrect": 0,
       "n_corrupted_by_critic": 0,
       "n_recovered_by_critic": 20,
       "harm_case_studies": [],
-      "false_rejection_examples": []
+      "false_rejection_examples": [],
+      "holm_adjusted_p": 9.5367431640625e-06
     },
     {
       "config_id": "S3_MiniMax_ToolGLMVer",
@@ -1210,18 +1266,31 @@
       "p1_empirical": 0.8888888888888888,
       "p1_markov_formula": 0.888888888888889,
       "net_gain_pp": 8.888888888888879,
+      "paired_bootstrap_95ci_pp": [
+        8.89,
+        2.22,
+        17.78
+      ],
+      "paired_exact_binomial_p": 0.125,
       "alpha_false_rejection": 0.0,
       "beta_false_acceptance": 0.4444444444444444,
+      "beta_non_repair_effective": 0.4444444444444444,
       "q_i2c_recovery": 0.8,
       "q_c2i_corruption": 0.0,
       "critical_alpha_star": 1.0,
       "is_in_harm_regime": false,
       "n_initial_correct": 36,
+      "n_final_correct": 40,
+      "n_explicit_false_rejections": 0,
       "n_false_rejections": 0,
+      "n_invalid_protocol": 0,
+      "n_invalid_on_correct": 0,
+      "n_invalid_on_incorrect": 0,
       "n_corrupted_by_critic": 0,
       "n_recovered_by_critic": 4,
       "harm_case_studies": [],
-      "false_rejection_examples": []
+      "false_rejection_examples": [],
+      "holm_adjusted_p": 0.375
     }
   ],
   "configurations": [
@@ -1376,31 +1445,31 @@
       "config_id": "S3_DeepSeek_WeakQwenCritic",
       "label": "GenVerify: DeepSeek-Flash + Weak Qwen Critic",
       "topology_family": "S3_GenVerifyLoop",
-      "accuracy": 0.8222222222222222,
-      "mean_tokens": 2052.9777777777776,
+      "accuracy": 0.7777777777777778,
+      "mean_tokens": 1882.8666666666666,
       "p50_latency_ms": 13924.39,
       "p95_latency_ms": 32122.05799999999,
       "accuracy_by_difficulty": {
         "easy": 0.8666666666666667,
         "medium": 0.8666666666666667,
-        "hard": 0.7333333333333333
+        "hard": 0.6
       },
       "accuracy_by_domain": {
         "code_patch": 0.9333333333333333,
         "scientific_symbolic": 0.6666666666666666,
-        "evidence_crosscheck": 0.8666666666666667
+        "evidence_crosscheck": 0.7333333333333333
       },
       "is_pareto_2d": false,
-      "pareto_3d_rank": 4
+      "pareto_3d_rank": 3
     },
     {
       "config_id": "S3_MiniMax_WeakQwenCritic",
       "label": "GenVerify: MiniMax-M3.1 + Weak Qwen Critic [Harm]",
       "topology_family": "S3_GenVerifyLoop",
       "accuracy": 0.7555555555555555,
-      "mean_tokens": 3729.288888888889,
+      "mean_tokens": 3410.6222222222223,
       "p50_latency_ms": 26207.47,
-      "p95_latency_ms": 60871.93799999998,
+      "p95_latency_ms": 57607.922,
       "accuracy_by_difficulty": {
         "easy": 0.4666666666666667,
         "medium": 1.0,
@@ -1419,9 +1488,9 @@
       "label": "GenVerify: GLM-5.3-FlashX + Weak Qwen Critic [Harm]",
       "topology_family": "S3_GenVerifyLoop",
       "accuracy": 0.9555555555555556,
-      "mean_tokens": 6769.2444444444445,
-      "p50_latency_ms": 31136.61,
-      "p95_latency_ms": 77618.94999999997,
+      "mean_tokens": 6040.4,
+      "p50_latency_ms": 25227.690000000002,
+      "p95_latency_ms": 66953.396,
       "accuracy_by_difficulty": {
         "easy": 0.8666666666666667,
         "medium": 1.0,
@@ -1548,7 +1617,7 @@
         "tier3_hetero_gate": 0.2,
         "tier3_quorum_arbiter": 0.06666666666666667
       },
-      "tier3_disagreement_shortcircuit_rate": 1.0,
+      "tier3_disagreement_shortcircuit_rate": 0.75,
       "is_pareto_2d": true,
       "pareto_3d_rank": 1
     }

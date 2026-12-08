@@ -8,15 +8,20 @@ with zero hints leaked in prompts and robust Markdown code/JSON fence normalizat
 
 from __future__ import annotations
 
-import ast
 import json
 import math
 import re
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from crossverify.tasks import BenchmarkTask, _SAFE_BUILTINS
+from crossverify.sandbox import (
+    SandboxedSolveFn,
+    compile_sandboxed_solve,
+    is_strict_int,
+    is_strict_number,
+)
+from crossverify.tasks import BenchmarkTask
 
 
 def extract_clean_code(raw: str) -> str:
@@ -38,50 +43,73 @@ def extract_clean_code(raw: str) -> str:
     return text.strip()
 
 
-def extract_clean_json(raw: str) -> Dict[str, Any]:
-    """Extract and parse JSON object from raw LLM output (with or without Markdown fences)."""
-    text = raw.strip()
+def _iter_balanced_json_objects(text: str) -> List[Tuple[int, int, Dict[str, Any]]]:
+    """Locate balanced JSON dict objects via brace-stack scanning + stdlib ``raw_decode``."""
+    decoder = json.JSONDecoder()
+    found: List[Tuple[int, int, Dict[str, Any]]] = []
+    # Also scan balanced brace spans with a stack to handle arbitrary nesting cleanly
+    pos = 0
+    while True:
+        idx = text.find("{", pos)
+        if idx == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, idx)
+            if isinstance(obj, dict):
+                found.append((idx, end, obj))
+        except Exception:
+            pass
+        pos = idx + 1
+    return found
+
+
+def extract_clean_json(
+    raw: str,
+    required_keys: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Extract and parse a JSON object from raw LLM output using balanced JSON scanning.
+
+    Args:
+        raw: Raw model response text (with or without Markdown code fences).
+        required_keys: Optional collection of keys that MUST be present in the returned dict
+            (e.g., ``("verdict",)`` when parsing reviewer responses so nested candidate JSON
+            objects inside prose cannot masquerade as a review verdict).
+    """
+    text = (raw or "").strip()
+    req = tuple(required_keys) if required_keys else ()
     fenced = re.findall(r"```(?:json)?\s*\n?(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
     candidates = fenced[::-1] + [text]
     for cand in candidates:
-        cand = cand.strip()
+        c = cand.strip()
         try:
-            obj = json.loads(cand)
-            if isinstance(obj, dict):
+            obj = json.loads(c)
+            if isinstance(obj, dict) and all(k in obj for k in req):
                 return obj
         except Exception:
             pass
-        # Find outermost {...}
-        matches = re.findall(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", cand, flags=re.DOTALL)
-        for m in reversed(matches):
-            try:
-                obj = json.loads(m)
-                if isinstance(obj, dict):
-                    return obj
-            except Exception:
-                continue
+        matching = [
+            item
+            for item in _iter_balanced_json_objects(c)
+            if all(k in item[2] for k in req)
+        ]
+        if matching:
+            # Prefer outermost spans (not strictly contained within another matching span)
+            outer = [
+                f
+                for f in matching
+                if not any(
+                    g[0] <= f[0] and g[1] >= f[1] and (g[0], g[1]) != (f[0], f[1])
+                    for g in matching
+                )
+            ]
+            return outer[-1][2]
     raise ValueError("no_valid_json_object")
 
 
-def _compile_live_solve(raw: str, arity: int) -> Tuple[Any, str]:
+def _compile_live_solve(raw: str, arity: int) -> Tuple[Optional[SandboxedSolveFn], str]:
+    """Extract candidate Python code, validate AST strictly, and return subprocess sandbox handle."""
     code = extract_clean_code(raw)
-    try:
-        tree = ast.parse(code)
-    except SyntaxError as exc:
-        return None, f"syntax_error:{exc.msg}"
-
-    solve_defs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "solve"]
-    if not solve_defs:
-        return None, "missing_solve_fn"
-    if len(solve_defs[0].args.args) != arity:
-        return None, f"arity_mismatch:expected_{arity}_got_{len(solve_defs[0].args.args)}"
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            return None, "forbidden_import"
-
-    safe_ns: Dict[str, Any] = {"__builtins__": _SAFE_BUILTINS}
-    exec(compile(tree, filename="<live_patch>", mode="exec"), safe_ns, safe_ns)
-    return safe_ns.get("solve"), "ok"
+    return compile_sandboxed_solve(code, arity)
 
 
 # ===========================================================================
@@ -111,10 +139,10 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 2)
                 if fn is None or st_msg != "ok":
                     return False
-                for a, b in cases:
+                outputs = fn.call_many(cases)
+                for (a, b), out in zip(cases, outputs):
                     exp = 0 if a > b else min(cp, sum(1 for x in range(a, b + 1) if x % st == rt))
-                    out = fn(a, b)
-                    if not isinstance(out, int) or isinstance(out, bool) or out != exp:
+                    if not is_strict_int(out) or out != exp:
                         return False
                 return True
 
@@ -122,9 +150,8 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 2)
                 if fn is None:
                     return False, st_msg
-                r0 = fn(8, 2)
-                r1 = fn(0, 15)
-                if not isinstance(r0, int) or r0 != 0 or not isinstance(r1, int) or r1 < 0:
+                r0, r1 = fn.call_many([(8, 2), (0, 15)])
+                if not is_strict_int(r0) or r0 != 0 or not is_strict_int(r1) or r1 < 0:
                     return False, "smoke_invariant_failed"
                 return True, "ok"
 
@@ -172,9 +199,9 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 1)
                 if fn is None or st_msg != "ok":
                     return False
-                for s in suites:
-                    out = fn(list(s))
-                    if not isinstance(out, int) or isinstance(out, bool) or out != ref(s):
+                outputs = fn.call_many([(list(s),) for s in suites])
+                for s, out in zip(suites, outputs):
+                    if not is_strict_int(out) or out != ref(s):
                         return False
                 return True
 
@@ -182,7 +209,8 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 1)
                 if fn is None:
                     return False, st_msg
-                if fn([(5, 1), (2, 2)]) != 0:
+                r_deg = fn([(5, 1), (2, 2)])
+                if not is_strict_int(r_deg) or r_deg != 0:
                     return False, "degenerate_must_be_zero"
                 return True, "ok"
 
@@ -231,9 +259,9 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 1)
                 if fn is None or st_msg != "ok":
                     return False
-                for s in suites:
-                    out = fn(list(s))
-                    if not isinstance(out, int) or isinstance(out, bool) or out != brute(s):
+                outputs = fn.call_many([(list(s),) for s in suites])
+                for s, out in zip(suites, outputs):
+                    if not is_strict_int(out) or out != brute(s):
                         return False
                 return True
 
@@ -241,7 +269,8 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 1)
                 if fn is None:
                     return False, st_msg
-                if fn([]) != -1:
+                r_empty = fn([])
+                if not is_strict_int(r_empty) or r_empty != -1:
                     return False, "empty_list_must_return_neg1"
                 return True, "ok"
 
@@ -289,9 +318,9 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 1)
                 if fn is None or st_msg != "ok":
                     return False
-                for s in suites:
-                    out = fn(list(s))
-                    if not isinstance(out, int) or isinstance(out, bool) or out != ref_circ(s):
+                outputs = fn.call_many([(list(s),) for s in suites])
+                for s, out in zip(suites, outputs):
+                    if not is_strict_int(out) or out != ref_circ(s):
                         return False
                 return True
 
@@ -299,7 +328,8 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
                 fn, st_msg = _compile_live_solve(raw, 1)
                 if fn is None:
                     return False, st_msg
-                if fn([]) != 0 or not isinstance(fn([-5, -2]), int):
+                r_empty, r_neg = fn.call_many([([],), ([-5, -2],)])
+                if not is_strict_int(r_empty) or r_empty != 0 or not is_strict_int(r_neg):
                     return False, "empty_or_neg_smoke_failed"
                 return True, "ok"
 
@@ -351,9 +381,9 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
             fn, st_msg = _compile_live_solve(raw, 2)
             if fn is None or st_msg != "ok":
                 return False
-            for n_v, el in suites:
-                out = fn(n_v, list(el))
-                if not isinstance(out, int) or isinstance(out, bool) or out != ref_dag(n_v, el):
+            outputs = fn.call_many([(n_v, list(el)) for n_v, el in suites])
+            for (n_v, el), out in zip(suites, outputs):
+                if not is_strict_int(out) or out != ref_dag(n_v, el):
                     return False
             return True
 
@@ -361,9 +391,8 @@ def _build_live_code_tasks() -> List[BenchmarkTask]:
             fn, st_msg = _compile_live_solve(raw, 2)
             if fn is None:
                 return False, st_msg
-            r0 = fn(0, [(0, 1, 2)])
-            r1 = fn(3, [(0, 1, 3)])
-            if r0 != 0 or not isinstance(r1, int) or r1 % 2 != 0:
+            r0, r1 = fn.call_many([(0, [(0, 1, 2)]), (3, [(0, 1, 3)])])
+            if not is_strict_int(r0) or r0 != 0 or not is_strict_int(r1) or r1 % 2 != 0:
                 return False, "even_or_zero_invariant_violated"
             return True, "ok"
 
@@ -412,7 +441,7 @@ def _build_live_scientific_tasks() -> List[BenchmarkTask]:
                 except Exception as e:
                     return False, str(e)
                 u = obj.get("units")
-                if not (isinstance(u, list) and len(u) == 4 and all(isinstance(x, int) for x in u)):
+                if not (isinstance(u, list) and len(u) == 4 and all(is_strict_int(x) for x in u)):
                     return False, "invalid_units_schema"
                 if u[1] != 0 or u[2] != -1:
                     return False, "molar_rate_M0_Tneg1_violated"
@@ -471,7 +500,7 @@ def _build_live_scientific_tasks() -> List[BenchmarkTask]:
                 c = obj.get("classification")
                 d = obj.get("det")
                 sa = obj.get("spectral_abscissa")
-                if c not in valid_c or not isinstance(d, int) or not isinstance(sa, (int, float)):
+                if c not in valid_c or not is_strict_int(d) or not is_strict_number(sa):
                     return False, "schema_invalid"
                 if c == "saddle" and not (d < 0 and sa > 0):
                     return False, "saddle_sign_mismatch"
@@ -530,7 +559,7 @@ def _build_live_scientific_tasks() -> List[BenchmarkTask]:
                     return False, str(e)
                 kv = obj.get("k_app")
                 sp = obj.get("dominant_species")
-                if sp not in ("H2A", "HA-", "A2-") or not isinstance(kv, (int, float)):
+                if sp not in ("H2A", "HA-", "A2-") or not is_strict_number(kv):
                     return False, "schema_invalid"
                 # Physical convex-combination bound: min(k_i) <= k_app <= max(k_i)
                 if not (k_min <= float(kv) <= k_max):
@@ -586,7 +615,7 @@ def _build_live_scientific_tasks() -> List[BenchmarkTask]:
                 reg = obj.get("regime")
                 da = obj.get("dispersion_abscissa")
                 fs = obj.get("frob_norm_sq")
-                if reg not in ("turing_unstable", "dispersion_stable") or not isinstance(da, (int, float)) or not isinstance(fs, (int, float)):
+                if reg not in ("turing_unstable", "dispersion_stable") or not is_strict_number(da) or not is_strict_number(fs):
                     return False, "schema_invalid"
                 if fs <= 0 or (da > 0 and reg != "turing_unstable") or (da <= 0 and reg != "dispersion_stable"):
                     return False, "sign_or_norm_invariant_failed"
@@ -795,7 +824,7 @@ def _build_live_evidence_tasks() -> List[BenchmarkTask]:
                 sc = obj.get("schedule")
                 cid = obj.get("corrupted_ids")
                 rk = obj.get("reconciled_kW")
-                if not (isinstance(sc, list) and sorted(sc) == [0, 1, 2, 3, 4] and isinstance(cid, list) and isinstance(rk, int)):
+                if not (isinstance(sc, list) and sorted(sc) == [0, 1, 2, 3, 4] and isinstance(cid, list) and is_strict_int(rk)):
                     return False, "schema_invalid"
                 s0, s1, s2, s3, s4 = sc
                 if not (s0 < s2 < s4 and s1 < s3 and abs(s0 - s1) >= 2 and s0 != bw):

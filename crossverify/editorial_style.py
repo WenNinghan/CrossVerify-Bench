@@ -12,7 +12,7 @@ Enforces:
 
 from __future__ import annotations
 
-import os
+import math
 from pathlib import Path
 from typing import Sequence
 
@@ -48,6 +48,7 @@ C_PLUM = "#7A517D"       # Secondary ablation variant
 
 SEQ_WINE_HEX = ["#FBF9FA", "#F2E4E9", "#DFBCC7", "#C18599", "#9B4F6B", "#69253F"]
 DIV_SLATE_ROSE_HEX = ["#477FA7", "#F8FAFB", "#A73859"]
+DIV_LOSS_GAIN_HEX = ["#A73859", "#F8FAFB", "#147E88"]
 
 
 def get_wine_cmap() -> LinearSegmentedColormap:
@@ -59,11 +60,16 @@ def get_diverge_cmap() -> LinearSegmentedColormap:
     return LinearSegmentedColormap.from_list("wrm_diverge", DIV_SLATE_ROSE_HEX, N=256)
 
 
+def get_loss_gain_cmap() -> LinearSegmentedColormap:
+    """Diverging palette consistent with harm/gain semantics: burgundy (< 0) -> white (0) -> teal (> 0)."""
+    return LinearSegmentedColormap.from_list("wrm_loss_gain", DIV_LOSS_GAIN_HEX, N=256)
+
+
 def apply_editorial_rc() -> None:
     """Apply print-native Times New Roman Bold + STIX math editorial rcParams."""
     mpl.rcParams.update({
         "font.family": "serif",
-        "font.serif": ["Times New Roman"],
+        "font.serif": ["Times New Roman", "STIXGeneral", "Liberation Serif", "DejaVu Serif"],
         "mathtext.fontset": "stix",
         "font.weight": "bold",
         "axes.labelweight": "bold",
@@ -176,7 +182,17 @@ def enforce_qa_gates(fig: plt.Figure, min_pt: float = 9.0) -> None:
             assert not leg.get_frame_on(), f"Axes legend has frameon=True on {ax}!"
 
     min_found = 999.0
+    for leg in fig.legends:
+        if leg.get_visible():
+            for lt in leg.get_texts():
+                if lt.get_text().strip():
+                    fs = float(lt.get_fontsize())
+                    min_found = min(min_found, fs)
+                    assert fs >= min_pt - 1e-6, f"Figure legend font {fs} pt < {min_pt} pt on {lt.get_text()!r}"
+
     for ax in fig.axes:
+        if not ax.get_visible():
+            continue
         for p in ax.patches:
             assert not isinstance(p, FancyBboxPatch), f"Forbidden FancyBboxPatch found on {ax}!"
         for txt in ax.texts:
@@ -186,8 +202,18 @@ def enforce_qa_gates(fig: plt.Figure, min_pt: float = 9.0) -> None:
             fs = float(txt.get_fontsize())
             min_found = min(min_found, fs)
             assert fs >= min_pt - 1e-6, f"Font size {fs} pt < {min_pt} pt on {txt.get_text()!r}"
-        for lbl in (ax.get_xticklabels() + ax.get_yticklabels() + [ax.xaxis.label, ax.yaxis.label, ax.title]):
-            if lbl.get_text().strip():
+        lbls: list[mpl.text.Text] = [ax.title]
+        if ax.xaxis.get_visible():
+            lbls.extend(ax.get_xticklabels())
+            lbls.append(ax.xaxis.label)
+        if ax.yaxis.get_visible():
+            lbls.extend(ax.get_yticklabels())
+            lbls.append(ax.yaxis.label)
+        leg = ax.get_legend()
+        if leg is not None and leg.get_visible():
+            lbls.extend(leg.get_texts())
+        for lbl in lbls:
+            if lbl.get_visible() and lbl.get_text().strip():
                 fs = float(lbl.get_fontsize())
                 min_found = min(min_found, fs)
                 assert fs >= min_pt - 1e-6, f"Axis/tick font {fs} pt < {min_pt} pt on {lbl.get_text()!r}"
@@ -201,8 +227,13 @@ def enforce_qa_gates(fig: plt.Figure, min_pt: float = 9.0) -> None:
     # Pixel-level bounding-box non-overlap gate across all visible text & tick labels
     renderer = fig.canvas.get_renderer()
     boxes: list[tuple[str, mpl.transforms.Bbox]] = []
+    seen_text_ids: set[int] = set()
 
     def _collect(t_obj: mpl.text.Text) -> None:
+        tid = id(t_obj)
+        if tid in seen_text_ids:
+            return
+        seen_text_ids.add(tid)
         if not t_obj.get_visible():
             return
         s = t_obj.get_text().strip()
@@ -217,6 +248,10 @@ def enforce_qa_gates(fig: plt.Figure, min_pt: float = 9.0) -> None:
 
     for txt in fig.texts:
         _collect(txt)
+    for leg in fig.legends:
+        if leg.get_visible():
+            for lt in leg.get_texts():
+                _collect(lt)
     for ax in fig.axes:
         if not ax.get_visible():
             continue
@@ -224,14 +259,17 @@ def enforce_qa_gates(fig: plt.Figure, min_pt: float = 9.0) -> None:
             _collect(txt)
         xlo, xhi = sorted(ax.get_xlim())
         ylo, yhi = sorted(ax.get_ylim())
-        for xt, lbl in zip(ax.get_xticks(), ax.get_xticklabels()):
-            if xlo - 1e-9 <= xt <= xhi + 1e-9:
-                _collect(lbl)
-        for yt, lbl in zip(ax.get_yticks(), ax.get_yticklabels()):
-            if ylo - 1e-9 <= yt <= yhi + 1e-9:
-                _collect(lbl)
-        for lbl in [ax.xaxis.label, ax.yaxis.label, ax.title]:
-            _collect(lbl)
+        if ax.xaxis.get_visible():
+            for xt, lbl in zip(ax.get_xticks(), ax.get_xticklabels()):
+                if xlo - 1e-9 <= xt <= xhi + 1e-9:
+                    _collect(lbl)
+            _collect(ax.xaxis.label)
+        if ax.yaxis.get_visible():
+            for yt, lbl in zip(ax.get_yticks(), ax.get_yticklabels()):
+                if ylo - 1e-9 <= yt <= yhi + 1e-9:
+                    _collect(lbl)
+            _collect(ax.yaxis.label)
+        _collect(ax.title)
         leg = ax.get_legend()
         if leg is not None and leg.get_visible():
             for lt in leg.get_texts():
@@ -271,18 +309,36 @@ def save_editorial_png(fig: plt.Figure, out_path: str | Path, min_pt: float = 9.
     print(f"Saved: {p} ({p.stat().st_size:,} bytes)")
 
 
+def exact_binomial_two_sided_p(wins: int, losses: int) -> float:
+    """Exact two-sided McNemar/sign binomial p-value at full float64 precision (never rounded to 0.0)."""
+    if wins < 0 or losses < 0:
+        raise ValueError(f"wins and losses must be non-negative, got ({wins}, {losses}).")
+    n = wins + losses
+    if n == 0:
+        return 1.0
+    k = min(wins, losses)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2 ** n)
+    return float(min(1.0, 2.0 * tail))
+
+
 def holm_adjust(p_values: Sequence[float]) -> list[float]:
-    """Step-down Holm-Bonferroni multiplicity adjustment (Holm 1979)."""
+    """Step-down Holm-Bonferroni multiplicity adjustment (Holm 1979) at full float64 precision."""
     m = len(p_values)
     if m == 0:
         return []
-    indexed = sorted(enumerate(p_values), key=lambda x: x[1])
+    validated: list[float] = []
+    for p in p_values:
+        pf = float(p)
+        if not math.isfinite(pf) or pf < 0.0 or pf > 1.0:
+            raise ValueError(f"p-value must be finite and in [0, 1], got {p!r}.")
+        validated.append(pf)
+    indexed = sorted(enumerate(validated), key=lambda x: x[1])
     adj = [0.0] * m
     running_max = 0.0
     for rank, (orig_idx, p) in enumerate(indexed):
-        val = min(1.0, float(p) * (m - rank))
+        val = min(1.0, p * (m - rank))
         running_max = max(running_max, val)
-        adj[orig_idx] = round(running_max, 6)
+        adj[orig_idx] = float(running_max)
     return adj
 
 
@@ -294,9 +350,24 @@ def paired_bootstrap_ci(
 ) -> tuple[float, float, float]:
     """Return (mean_diff, ci_low, ci_high) via percentile paired bootstrap."""
     arr = np.asarray(diff, dtype=np.float64)
+    if arr.size == 0:
+        raise ValueError("diff must be non-empty.")
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, len(arr), size=(n_boot, len(arr)))
     means = arr[idx].mean(axis=1)
     lo = float(np.percentile(means, 100.0 * (alpha / 2.0)))
     hi = float(np.percentile(means, 100.0 * (1.0 - alpha / 2.0)))
     return float(arr.mean()), lo, hi
+
+
+def paired_bootstrap_pp(
+    vec_a: Sequence[int] | np.ndarray,
+    vec_b: Sequence[int] | np.ndarray,
+    n_boot: int = 10000,
+    seed: int = 2026,
+    alpha: float = 0.05,
+) -> tuple[float, float, float]:
+    """Return ``(mean_pp, ci_lo_pp, ci_hi_pp)`` for paired binary accuracy difference (A - B) in pp."""
+    diff = (np.asarray(vec_a, dtype=np.float64) - np.asarray(vec_b, dtype=np.float64)) * 100.0
+    mean_v, lo, hi = paired_bootstrap_ci(diff, n_boot=n_boot, seed=seed, alpha=alpha)
+    return round(mean_v, 2), round(lo, 2), round(hi, 2)

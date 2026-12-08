@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crossverify-bench"
-version = "0.2.0"
+version = "0.3.0"
 description = "Multi-Agent Cross-Verification & Heterogeneous Routing Pareto Efficiency Benchmark"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
 requires-python = ">=3.9"
 authors = [
     {name = "WenNinghan"}
@@ -39,5 +39,6 @@ include = ["crossverify*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 python_files = ["test_*.py"]
 addopts = "-v"

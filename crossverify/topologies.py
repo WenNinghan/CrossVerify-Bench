@@ -19,7 +19,9 @@ Topologies
 from __future__ import annotations
 
 import json
+import re
 import time
+import urllib.error
 import urllib.request
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -28,8 +30,39 @@ from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 import networkx as nx
 import numpy as np
 
+from crossverify.live_suite import extract_clean_json
 from crossverify.markov_theory import MarkovVerifierChain, VerificationParams
 from crossverify.tasks import BenchmarkTask, extract_prompt_features
+
+MICROCHECK_LATENCY_MS: float = 3.0
+
+
+def parse_structured_review_verdict(raw_txt: str) -> Tuple[str, str]:
+    """Parse reviewer JSON into ``(verdict, critique)`` with verdict in ``{'ACCEPT', 'REJECT', 'INVALID'}``.
+
+    Requires a valid JSON dict containing the ``'verdict'`` key so nested candidate JSON objects
+    or prose mentions like ``'cannot \"ACCEPT\" negative numbers'`` cannot trigger false matches.
+    """
+    text = (raw_txt or "").strip()
+    if not text:
+        return "INVALID", ""
+    try:
+        obj = extract_clean_json(text, required_keys=("verdict",))
+        v_raw = str(obj.get("verdict", "")).strip().upper()
+        crit = str(obj.get("critique") or obj.get("reason") or "")
+        if v_raw == "ACCEPT":
+            return "ACCEPT", crit
+        if v_raw == "REJECT":
+            return "REJECT", crit
+        has_acc = bool(re.search(r"\bACCEPT\b", v_raw))
+        has_rej = bool(re.search(r"\bREJECT\b", v_raw))
+        if has_acc and not has_rej:
+            return "ACCEPT", crit
+        if has_rej and not has_acc:
+            return "REJECT", crit
+        return "INVALID", text[:300]
+    except Exception:
+        return "INVALID", text[:300]
 
 
 # ---------------------------------------------------------------------------
@@ -238,15 +271,25 @@ class AgentBackend(Protocol):
 
 
 class CalibratedReplayBackend:
-    """Calibrated trace-driven simulation backend grounded on real candidate strings & checks."""
+    """Calibrated trace-driven simulation backend grounded on real candidate strings & checks.
+
+    Note on synthetic confidence modeling:
+        When ``calibrated_confidence=True`` (default), ``generate()`` samples a synthetic
+        confidence score with Cohen's d ~ 2.0 separation (AUROC ~ 0.92) between correct
+        (``N(0.86, 0.08)``) and incorrect (``N(0.64, 0.13)``) draws to model a calibrated
+        confidence estimator. Pass ``calibrated_confidence=False`` to run an uninformative
+        flat-confidence ablation (constant ``0.80``, matching ``LiveOpenAIBackend``).
+    """
 
     def __init__(
         self,
         models: Optional[Dict[str, ModelSpec]] = None,
         verifiers: Optional[Dict[str, VerifierSpec]] = None,
+        calibrated_confidence: bool = True,
     ) -> None:
         self.models = models or MODEL_REGISTRY
         self.verifiers = verifiers or VERIFIER_REGISTRY
+        self.calibrated_confidence = calibrated_confidence
 
     @staticmethod
     def _sample_tokens(mean_tok: float, prompt_len: int, rng: np.random.Generator) -> float:
@@ -277,10 +320,18 @@ class CalibratedReplayBackend:
         is_c = bool(rng.random() < p0)
         if is_c:
             cand = task.ground_truth
-            conf = float(np.clip(rng.normal(0.86, 0.08), 0.52, 0.99))
+            conf = (
+                float(np.clip(rng.normal(0.86, 0.08), 0.52, 0.99))
+                if self.calibrated_confidence
+                else 0.80
+            )
         else:
             cand = self._pick_distractor(task, spec, rng, variant_slot=variant_slot)
-            conf = float(np.clip(rng.normal(0.64, 0.13), 0.25, 0.94))
+            conf = (
+                float(np.clip(rng.normal(0.64, 0.13), 0.25, 0.94))
+                if self.calibrated_confidence
+                else 0.80
+            )
 
         toks = self._sample_tokens(spec.mean_gen_tokens, len(task.prompt), rng)
         lat = self._sample_latency(spec.median_latency_ms, spec.latency_sigma, rng)
@@ -344,11 +395,19 @@ class CalibratedReplayBackend:
         if was_correct:
             corrupted = bool(rng.random() < q_c2i)
             cand = self._pick_distractor(task, mspec, rng) if corrupted else task.ground_truth
-            conf = float(np.clip(rng.normal(0.74 if corrupted else 0.88, 0.09), 0.35, 0.99))
+            conf = (
+                float(np.clip(rng.normal(0.74 if corrupted else 0.88, 0.09), 0.35, 0.99))
+                if self.calibrated_confidence
+                else 0.80
+            )
         else:
             recovered = bool(rng.random() < q_i2c)
             cand = task.ground_truth if recovered else self._pick_distractor(task, mspec, rng)
-            conf = float(np.clip(rng.normal(0.87 if recovered else 0.63, 0.10), 0.30, 0.99))
+            conf = (
+                float(np.clip(rng.normal(0.87 if recovered else 0.63, 0.10), 0.30, 0.99))
+                if self.calibrated_confidence
+                else 0.80
+            )
 
         toks = self._sample_tokens(mspec.mean_repair_tokens, len(task.prompt), rng)
         lat = self._sample_latency(mspec.median_latency_ms * 1.06, mspec.latency_sigma, rng)
@@ -412,6 +471,66 @@ class CalibratedReplayBackend:
             cost_rep=c_rep,
         )
 
+    def exact_3state_homogeneous_prediction(
+        self,
+        model_name: str,
+        verifier_name: str,
+        difficulty: str,
+        tasks_in_stratum: Sequence[BenchmarkTask],
+        T: int,
+    ) -> Tuple[float, float]:
+        """Exact 3-state ``{C, I_micro, I_subtle}`` accuracy & expected cost for ``early_stop=False``.
+
+        When ``use_runtime_microcheck=True`` and ``early_stop=False`` for ``T >= 2``, falsely
+        accepted subtle distractors (``I_subtle``, ``d2``) persist across rounds without
+        resampling into ``I_micro`` (``d0/d1``), invalidating 2-state lumping. This computes the
+        exact 3-state Markov evolution.
+        """
+        mspec = self.models[model_name]
+        vspec = self.verifiers[verifier_name]
+        p0 = float(np.mean([mspec.p0_for(t.difficulty, t.domain) for t in tasks_in_stratum]))
+        avg_prompt_len = float(np.mean([len(t.prompt) for t in tasks_in_stratum]))
+        c_gen = mspec.mean_gen_tokens + 0.14 * avg_prompt_len
+        c_rep = mspec.mean_repair_tokens + 0.14 * avg_prompt_len
+        c_ver = vspec.mean_verify_tokens + 0.14 * avg_prompt_len
+
+        if T == 0:
+            return p0, c_gen
+
+        d_probs = np.array(mspec.distractor_probs, dtype=np.float64)
+        d_probs = d_probs / d_probs.sum()
+        fm = float(d_probs[0] + d_probs[1])
+        fs = float(d_probs[2])
+
+        alpha = vspec.alpha_by_diff[difficulty]
+        beta_sem = vspec.beta_by_diff[difficulty]
+        q_tool, q_c2i = self.effective_repair_probs(
+            mspec, vspec, difficulty, "tool_microcheck_failed:x"
+        )
+        q_sem, _ = self.effective_repair_probs(mspec, vspec, difficulty, "semantic_critique")
+
+        P = np.array(
+            [
+                [1.0 - alpha * q_c2i, q_tool, (1.0 - beta_sem) * q_sem],
+                [alpha * q_c2i * fm, (1.0 - q_tool) * fm, (1.0 - beta_sem) * (1.0 - q_sem) * fm],
+                [
+                    alpha * q_c2i * fs,
+                    (1.0 - q_tool) * fs,
+                    beta_sem + (1.0 - beta_sem) * (1.0 - q_sem) * fs,
+                ],
+            ],
+            dtype=np.float64,
+        )
+        s = np.array([p0, (1.0 - p0) * fm, (1.0 - p0) * fs], dtype=np.float64)
+        ver_calls = 0.0
+        rep_calls = 0.0
+        for _ in range(T):
+            ver_calls += 1.0
+            rep_calls += float(alpha * s[0] + s[1] + (1.0 - beta_sem) * s[2])
+            s = P @ s
+        exp_cost = c_gen + ver_calls * c_ver + rep_calls * c_rep
+        return float(s[0]), float(exp_cost)
+
 
 class LiveOpenAIBackend:
     """Pluggable OpenAI-compatible `/v1/chat/completions` client for live LLM evaluation."""
@@ -466,18 +585,24 @@ class LiveOpenAIBackend:
     ) -> Tuple[bool, str, float, float]:
         ok_m, reason = task.runtime_microcheck(candidate)
         if not ok_m:
-            return False, f"tool_microcheck_failed:{reason}", 0.0, 3.0
+            return False, f"tool_microcheck_failed:{reason}", 0.0, MICROCHECK_LATENCY_MS
         prompt = (
             f"Task:\n{task.prompt}\n\nCandidate Answer:\n{candidate}\n\n"
-            'Reply with JSON `{"verdict": "ACCEPT" | "REJECT", "critique": "..."}`.'
+            "First analyze every constraint concisely, then output your verdict.\n"
+            'Reply ONLY with raw JSON `{"analysis": "...", "verdict": "ACCEPT" | "REJECT", "critique": "..."}`.'
         )
         txt, tok, lat = self._chat(
             verifier_name,
             [{"role": "user", "content": prompt}],
             temperature=0.0,
         )
-        accepted = '"ACCEPT"' in txt.upper() or ("ACCEPT" in txt.upper() and "REJECT" not in txt.upper())
-        return accepted, txt, tok, lat
+        verdict, crit = parse_structured_review_verdict(txt)
+        if verdict == "ACCEPT":
+            return True, crit or "verified_clean", tok, lat
+        if verdict == "REJECT":
+            return False, crit or txt, tok, lat
+        # Fail-safe on malformed/INVALID reviewer output: retain candidate without spurious repair
+        return True, f"invalid_verdict_retained:{crit}", tok, lat
 
     def repair(
         self,
@@ -497,7 +622,14 @@ class LiveOpenAIBackend:
 
 
 class LiveAnthropicMessagesBackend:
-    """Anthropic `/v1/messages` protocol client supporting multi-family gateways & thinking toggles."""
+    """Unified Anthropic ``/v1/messages`` protocol client implementing ``AgentBackend``.
+
+    Supports both standard JSON and SSE streaming (``stream=True``), captures provider
+    ``stop_reason`` and reasoning token details, and retries only transient HTTP/network errors
+    (429, 5xx, timeouts) without retrying 4xx client errors or sleeping after the final failure.
+    """
+
+    _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
     def __init__(
         self,
@@ -513,7 +645,65 @@ class LiveAnthropicMessagesBackend:
         else:
             self.endpoint = f"{self.base_url}/v1/messages"
         self.timeout = timeout
-        self.max_retries = max_retries
+        self.max_retries = max(1, int(max_retries))
+
+    @staticmethod
+    def _parse_sse_stream(resp: Any) -> Tuple[str, int, int, int, str]:
+        text_parts: List[str] = []
+        in_tok = 0
+        out_tok = 0
+        reason_tok = 0
+        stop_reason = "end_turn"
+        for raw_ln in resp:
+            ln = raw_ln.decode("utf-8", errors="replace").strip()
+            if not ln.startswith("data:"):
+                continue
+            data_str = ln[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                continue
+            ev = json.loads(data_str)
+            etype = ev.get("type", "")
+            if etype == "message_start":
+                u = (ev.get("message") or {}).get("usage") or {}
+                in_tok = max(in_tok, int(u.get("input_tokens", 0)))
+                out_tok = max(out_tok, int(u.get("output_tokens", 0)))
+            elif etype == "content_block_delta":
+                delta = ev.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    text_parts.append(delta.get("text", ""))
+            elif etype == "message_delta":
+                d = ev.get("delta") or {}
+                if d.get("stop_reason"):
+                    stop_reason = str(d["stop_reason"])
+                u = ev.get("usage") or {}
+                in_tok = max(in_tok, int(u.get("input_tokens", in_tok)))
+                out_tok = max(out_tok, int(u.get("output_tokens", out_tok)))
+                oai_details = (
+                    u.get("billing_usage", {})
+                    .get("openai_usage", {})
+                    .get("completion_tokens_details")
+                    or {}
+                )
+                reason_tok = max(reason_tok, int(oai_details.get("reasoning_tokens", 0) or 0))
+        return "".join(text_parts).strip(), in_tok, out_tok, reason_tok, stop_reason
+
+    @staticmethod
+    def _parse_json_body(body: Dict[str, Any]) -> Tuple[str, int, int, int, str]:
+        text = "".join(
+            blk.get("text", "") for blk in body.get("content", []) if blk.get("type") == "text"
+        ).strip()
+        usage = body.get("usage", {})
+        in_tok = int(usage.get("input_tokens", 0))
+        out_tok = int(usage.get("output_tokens", 0))
+        oai_details = (
+            usage.get("billing_usage", {})
+            .get("openai_usage", {})
+            .get("completion_tokens_details")
+            or {}
+        )
+        reason_tok = int(oai_details.get("reasoning_tokens", 0) or 0)
+        stop_reason = str(body.get("stop_reason") or "end_turn")
+        return text, in_tok, out_tok, reason_tok, stop_reason
 
     def call_messages(
         self,
@@ -523,6 +713,7 @@ class LiveAnthropicMessagesBackend:
         temperature: float = 0.0,
         max_tokens: int = 6144,
         disable_thinking: bool = False,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "model": model,
@@ -534,6 +725,18 @@ class LiveAnthropicMessagesBackend:
             payload["system"] = system_prompt
         if disable_thinking:
             payload["thinking"] = {"type": "disabled"}
+        if stream:
+            payload["stream"] = True
+
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "Authorization": f"Bearer {self.api_key}",
+            "anthropic-version": "2023-06-01",
+            "User-Agent": "crossverify-bench/0.3",
+        }
+        if stream:
+            headers["Accept"] = "text/event-stream"
 
         body_bytes = json.dumps(payload).encode("utf-8")
         last_err: Optional[Exception] = None
@@ -542,44 +745,98 @@ class LiveAnthropicMessagesBackend:
                 self.endpoint,
                 data=body_bytes,
                 method="POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "x-api-key": self.api_key,
-                    "Authorization": f"Bearer {self.api_key}",
-                    "anthropic-version": "2023-06-01",
-                    "User-Agent": "crossverify-bench/0.3",
-                },
+                headers=headers,
             )
             t0 = time.perf_counter()
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    res = json.loads(resp.read().decode("utf-8"))
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if stream and "text/event-stream" in ctype:
+                        text, in_tok, out_tok, reason_tok, stop_reason = self._parse_sse_stream(resp)
+                    else:
+                        res = json.loads(resp.read().decode("utf-8"))
+                        text, in_tok, out_tok, reason_tok, stop_reason = self._parse_json_body(res)
                 lat_ms = (time.perf_counter() - t0) * 1000.0
-                text = "".join(
-                    blk.get("text", "") for blk in res.get("content", []) if blk.get("type") == "text"
-                ).strip()
-                usage = res.get("usage", {})
-                in_tok = int(usage.get("input_tokens", 0))
-                out_tok = int(usage.get("output_tokens", 0))
-                oai_details = (
-                    usage.get("billing_usage", {})
-                    .get("openai_usage", {})
-                    .get("completion_tokens_details")
-                    or {}
-                )
-                reason_tok = int(oai_details.get("reasoning_tokens", 0) or 0)
                 return {
                     "text": text,
                     "input_tokens": in_tok,
                     "output_tokens": out_tok,
                     "reasoning_tokens": reason_tok,
                     "total_tokens": max(1, in_tok + out_tok),
+                    "stop_reason": stop_reason,
                     "latency_ms": round(lat_ms, 2),
                 }
+            except urllib.error.HTTPError as exc:
+                last_err = exc
+                if exc.code not in self._RETRYABLE_STATUS_CODES:
+                    raise RuntimeError(
+                        f"Non-retryable HTTP {exc.code} on {model}: {exc.reason}"
+                    ) from exc
+                if attempt + 1 < self.max_retries:
+                    time.sleep(1.2 * (attempt + 1))
             except Exception as exc:
                 last_err = exc
-                time.sleep(1.2 * (attempt + 1))
-        raise RuntimeError(f"Messages API failed after {self.max_retries} attempts on {model}: {last_err}")
+                if attempt + 1 < self.max_retries:
+                    time.sleep(1.2 * (attempt + 1))
+        raise RuntimeError(
+            f"Messages API failed after {self.max_retries} attempts on {model}: {last_err}"
+        )
+
+    def generate(
+        self, task: BenchmarkTask, model_name: str, rng: np.random.Generator, variant_slot: int = 0
+    ) -> Tuple[str, float, float, float]:
+        temp = 0.0 if variant_slot == 0 else 0.6
+        res = self.call_messages(
+            model=model_name,
+            user_prompt=task.prompt,
+            system_prompt="Output ONLY the exact requested code or JSON.",
+            temperature=temp,
+        )
+        return res["text"], 0.80, float(res["total_tokens"]), float(res["latency_ms"])
+
+    def verify(
+        self,
+        task: BenchmarkTask,
+        candidate: str,
+        verifier_name: str,
+        rng: np.random.Generator,
+    ) -> Tuple[bool, str, float, float]:
+        ok_m, reason = task.runtime_microcheck(candidate)
+        if not ok_m:
+            return False, f"tool_microcheck_failed:{reason}", 0.0, MICROCHECK_LATENCY_MS
+        prompt = (
+            f"Task:\n{task.prompt}\n\nCandidate Answer:\n{candidate}\n\n"
+            "First analyze every constraint concisely, then output your verdict.\n"
+            'Reply ONLY with raw JSON `{"analysis": "...", "verdict": "ACCEPT" | "REJECT", "critique": "..."}`.'
+        )
+        res = self.call_messages(model=verifier_name, user_prompt=prompt, temperature=0.0)
+        verdict, crit = parse_structured_review_verdict(res["text"])
+        if verdict == "ACCEPT":
+            return True, crit or "verified_clean", float(res["total_tokens"]), float(res["latency_ms"])
+        if verdict == "REJECT":
+            return False, crit or res["text"], float(res["total_tokens"]), float(res["latency_ms"])
+        return (
+            True,
+            f"invalid_verdict_retained:{crit}",
+            float(res["total_tokens"]),
+            float(res["latency_ms"]),
+        )
+
+    def repair(
+        self,
+        task: BenchmarkTask,
+        prev_candidate: str,
+        critique_msg: str,
+        model_name: str,
+        verifier_name: str,
+        rng: np.random.Generator,
+    ) -> Tuple[str, float, float, float]:
+        prompt = (
+            f"Task:\n{task.prompt}\n\nPrevious Candidate:\n{prev_candidate}\n\n"
+            f"Verifier Critique:\n{critique_msg}\n\nOutput ONLY the repaired code or JSON."
+        )
+        res = self.call_messages(model=model_name, user_prompt=prompt, temperature=0.2)
+        return res["text"], 0.80, float(res["total_tokens"]), float(res["latency_ms"])
 
 
 # ---------------------------------------------------------------------------
@@ -786,12 +1043,20 @@ class GeneratorVerifierLoop(BaseTopology):
             acc_sum = 0.0
             cost_sum = 0.0
             for _, dlist in by_dom.items():
-                vparams = backend.exact_markov_params_for_stratum(
-                    self.generator_model, self.verifier_name, diff, dlist
-                )
-                chain = MarkovVerifierChain(vparams)
-                acc_sum += chain.accuracy_at_step(T=self.max_rounds, early_stop=self.early_stop) * len(dlist)
-                cost_sum += chain.expected_cost(T=self.max_rounds, early_stop=self.early_stop) * len(dlist)
+                vspec = backend.verifiers[self.verifier_name]
+                if vspec.use_runtime_microcheck and (not self.early_stop) and self.max_rounds >= 2:
+                    cell_acc, cell_cost = backend.exact_3state_homogeneous_prediction(
+                        self.generator_model, self.verifier_name, diff, dlist, T=self.max_rounds
+                    )
+                    acc_sum += cell_acc * len(dlist)
+                    cost_sum += cell_cost * len(dlist)
+                else:
+                    vparams = backend.exact_markov_params_for_stratum(
+                        self.generator_model, self.verifier_name, diff, dlist
+                    )
+                    chain = MarkovVerifierChain(vparams)
+                    acc_sum += chain.accuracy_at_step(T=self.max_rounds, early_stop=self.early_stop) * len(dlist)
+                    cost_sum += chain.expected_cost(T=self.max_rounds, early_stop=self.early_stop) * len(dlist)
             stratum_acc[diff] = acc_sum / len(tlist)
             stratum_cost[diff] = cost_sum / len(tlist)
 
@@ -819,6 +1084,7 @@ class AdversarialDebateDAG(BaseTopology):
         proposer_b: str,
         judge_model: str,
         use_tool_in_judge: bool = False,
+        verifier_name: Optional[str] = None,
     ) -> None:
         self.config_id = config_id
         self.label = label
@@ -826,23 +1092,37 @@ class AdversarialDebateDAG(BaseTopology):
         self.proposer_b = proposer_b
         self.judge_model = judge_model
         self.use_tool_in_judge = use_tool_in_judge
+        self.verifier_name = verifier_name
 
     @staticmethod
     def build_execution_dag(node_latencies: Dict[str, float]) -> Tuple[nx.DiGraph, float]:
-        """Construct the 3-layer multi-agent execution DAG and compute critical-path latency."""
+        """Construct the 3-layer multi-agent execution DAG matching exact data dependencies.
+
+        Each cross-examination node verifies its own proposer output (``proposer_A -> cross_exam_A``
+        and ``proposer_B -> cross_exam_B``), and both feed into ``judge``. Critical-path latency is
+        therefore ``max(A + cxA, B + cxB) + judge``.
+        """
         dag = nx.DiGraph()
         for node, lat in node_latencies.items():
             dag.add_node(node, latency=lat)
         dag.add_edge("source", "proposer_A", weight=node_latencies["proposer_A"])
         dag.add_edge("source", "proposer_B", weight=node_latencies["proposer_B"])
-        for p_node in ("proposer_A", "proposer_B"):
-            for cx_node in ("cross_exam_A", "cross_exam_B"):
-                dag.add_edge(p_node, cx_node, weight=node_latencies[cx_node])
-        for cx_node in ("cross_exam_A", "cross_exam_B"):
-            dag.add_edge(cx_node, "judge", weight=node_latencies["judge"])
+        dag.add_edge("proposer_A", "cross_exam_A", weight=node_latencies["cross_exam_A"])
+        dag.add_edge("proposer_B", "cross_exam_B", weight=node_latencies["cross_exam_B"])
+        dag.add_edge("cross_exam_A", "judge", weight=node_latencies["judge"])
+        dag.add_edge("cross_exam_B", "judge", weight=node_latencies["judge"])
 
         crit_lat = float(nx.dag_longest_path_length(dag, weight="weight"))
         return dag, crit_lat
+
+    def _resolve_verifier_name(self) -> str:
+        if self.verifier_name is not None:
+            return self.verifier_name
+        if self.use_tool_in_judge:
+            return "tool-augmented-verifier"
+        if self.proposer_a == self.proposer_b:
+            return "mid-verifier"
+        return "calibrated-cross-verifier"
 
     def run_task(
         self, task: BenchmarkTask, backend: AgentBackend, rng: np.random.Generator
@@ -855,19 +1135,17 @@ class AdversarialDebateDAG(BaseTopology):
         )
 
         # Layer 2: Cross-examination critiques
-        ver_a = "tool-augmented-verifier" if self.use_tool_in_judge else "calibrated-cross-verifier"
-        if self.proposer_a == self.proposer_b and not self.use_tool_in_judge:
-            ver_a = "mid-verifier"
-
+        ver_a = self._resolve_verifier_name()
         acc_a, crit_a, tok_ca, lat_ca = backend.verify(task, cand_a, ver_a, rng)
         acc_b, crit_b, tok_cb, lat_cb = backend.verify(task, cand_b, ver_a, rng)
 
         # Layer 3: Judge synthesis & adjudication
         canon_a = task.canonicalize(cand_a)
         canon_b = task.canonicalize(cand_b)
+        repair_calls = 0
 
         if canon_a == canon_b and acc_a and acc_b:
-            # Proposals agree and pass cross-exam; judge confirms concisely
+            # Proposals agree and pass cross-exam; concise judge confirmation (no repair)
             _, _, j_tok_raw, j_lat_raw = backend.generate(task, self.judge_model, rng)
             j_tok = 0.55 * j_tok_raw
             j_lat = 0.55 * j_lat_raw
@@ -883,12 +1161,16 @@ class AdversarialDebateDAG(BaseTopology):
             j_lat = 0.75 * j_lat_raw
             final_cand = cand_b
         else:
-            # Both flagged or conflicted: Judge synthesizes repaired candidate
+            # Both flagged or verified-but-conflicting: Judge synthesizes repaired candidate
             base_cand = cand_b if conf_b >= conf_a else cand_a
-            base_crit = crit_b if conf_b >= conf_a else crit_a
+            if acc_a and acc_b:
+                base_crit = "discrepancy_adjudication:conflicting_verified_proposals"
+            else:
+                base_crit = crit_b if conf_b >= conf_a else crit_a
             final_cand, _, j_tok, j_lat = backend.repair(
                 task, base_cand, base_crit, self.judge_model, ver_a, rng
             )
+            repair_calls = 1
 
         node_lats = {
             "source": 0.0,
@@ -911,7 +1193,7 @@ class AdversarialDebateDAG(BaseTopology):
             latency_ms=crit_path_ms,
             llm_calls=5,
             verifier_calls=2,
-            repair_calls=1,
+            repair_calls=repair_calls,
             dag_depth=3,
             metadata={"proposers_agreed": canon_a == canon_b},
         )
@@ -920,18 +1202,20 @@ class AdversarialDebateDAG(BaseTopology):
 class ParetoAdaptiveRouter(BaseTopology):
     """S5: OmniHarness Difficulty- & Tool-Signal-Aware Heterogeneous Routing Policy.
 
-    Strictly zero-oracle: routes using only observable prompt structural complexity,
-    runtime deterministic micro-checks, and cross-agent confidence/disagreement signals.
+    Routes using observable prompt structural complexity, zero-oracle deterministic
+    ``runtime_microcheck`` checks, cross-agent disagreement, and backend-supplied confidence
+    estimates (note: under ``CalibratedReplayBackend(calibrated_confidence=True)``, synthetic
+    confidence is calibrated with Cohen's d ~ 2.0 separation; see ``calibrated_confidence=False``
+    for an uninformative-confidence ablation).
 
     Tiers:
-        - ``tier1_fast``: ``fast-8b`` SinglePass + zero-token ``runtime_microcheck``;
+        - ``tier1_fast``: ``tier1_model`` SinglePass + zero-token ``runtime_microcheck``;
           exits immediately if micro-check passes and confidence >= ``conf_gate``.
-        - ``tier2_verified``: ``mid-32b`` or ``frontier-70b`` + ``tool-augmented-verifier``
-          1-round conditional repair.
-        - ``tier3_hetero_debate``: Dual heterogeneous proposers (``frontier-70b`` + partner)
-          with a **Smart Disagreement Gate** — exits immediately when both proposals
-          canonically match and pass ``runtime_microcheck``, invoking cross-exam + judge
-          synthesis only upon discrepancy or microcheck failure.
+        - ``tier2_verified``: ``tier2_model`` + ``verifier_name`` 1-round conditional repair.
+        - ``tier3_hetero_debate``: Dual heterogeneous proposers (``tier3_primary`` +
+          ``tier3_partner``) with a **Smart Disagreement Gate** — exits immediately when both
+          proposals canonically match and pass ``runtime_microcheck``, invoking verification
+          only upon discrepancy or microcheck failure.
     """
 
     topology_family = "S5_ParetoAdaptiveRouter"
@@ -946,14 +1230,22 @@ class ParetoAdaptiveRouter(BaseTopology):
         tier2_model: str = "frontier-70b",
         tier3_partner: str = "reasoning-pro",
         escalate_tier2_rejects: bool = True,
+        tier1_model: str = "fast-8b",
+        tier1_repair_model: str = "mid-32b",
+        tier3_primary: str = "frontier-70b",
+        verifier_name: str = "tool-augmented-verifier",
     ) -> None:
         self.config_id = config_id
         self.label = label
         self.tau_easy = tau_easy
         self.tau_hard = tau_hard
         self.conf_gate = conf_gate
+        self.tier1_model = tier1_model
+        self.tier1_repair_model = tier1_repair_model
         self.tier2_model = tier2_model
+        self.tier3_primary = tier3_primary
         self.tier3_partner = tier3_partner
+        self.verifier_name = verifier_name
         self.escalate_tier2_rejects = escalate_tier2_rejects
 
     def run_task(
@@ -971,14 +1263,14 @@ class ParetoAdaptiveRouter(BaseTopology):
 
         # --- Stage 1: Fast Probe on Low-Complexity Tasks ---
         if s_score < self.tau_easy:
-            cand, conf, tok, lat = backend.generate(task, "fast-8b", rng, variant_slot=0)
+            cand, conf, tok, lat = backend.generate(task, self.tier1_model, rng, variant_slot=0)
             llm_calls += 1
             depth += 1
             total_tok += tok
             ok_micro, reason1 = task.runtime_microcheck(cand)
-            total_lat += lat + 3.0
+            total_lat += lat + MICROCHECK_LATENCY_MS
 
-            if ok_micro and conf >= min(self.conf_gate, 0.74):
+            if ok_micro and conf >= self.conf_gate:
                 return ExecutionTrace(
                     task_id=task.task_id,
                     config_id=self.config_id,
@@ -998,7 +1290,12 @@ class ParetoAdaptiveRouter(BaseTopology):
             if not ok_micro:
                 # Zero-token microcheck caught error: perform 1 lightweight tool-guided repair!
                 cand_r1, conf_r1, r_tok1, r_lat1 = backend.repair(
-                    task, cand, f"tool_microcheck_failed:{reason1}", "mid-32b", "tool-augmented-verifier", rng
+                    task,
+                    cand,
+                    f"tool_microcheck_failed:{reason1}",
+                    self.tier1_repair_model,
+                    self.verifier_name,
+                    rng,
                 )
                 rep_calls += 1
                 llm_calls += 1
@@ -1006,6 +1303,7 @@ class ParetoAdaptiveRouter(BaseTopology):
                 total_tok += r_tok1
                 total_lat += r_lat1
                 ok_r1, _ = task.runtime_microcheck(cand_r1)
+                total_lat += MICROCHECK_LATENCY_MS
                 if ok_r1 and conf_r1 >= 0.70:
                     return ExecutionTrace(
                         task_id=task.task_id,
@@ -1036,7 +1334,7 @@ class ParetoAdaptiveRouter(BaseTopology):
             total_lat += lat2
 
             ok_m2, reason2 = task.runtime_microcheck(cand2)
-            total_lat += 3.0
+            total_lat += MICROCHECK_LATENCY_MS
 
             if not ok_m2:
                 # Zero-token runtime microcheck pre-filter caught defect directly without LLM verifier!
@@ -1061,7 +1359,7 @@ class ParetoAdaptiveRouter(BaseTopology):
                 )
             else:
                 accepted, critique, v_tok, v_lat = backend.verify(
-                    task, cand2, "tool-augmented-verifier", rng
+                    task, cand2, self.verifier_name, rng
                 )
                 ver_calls += 1
                 llm_calls += 1
@@ -1089,7 +1387,7 @@ class ParetoAdaptiveRouter(BaseTopology):
 
             # Rejected: perform 1 conditional repair, or escalate high-complexity rejects to Tier 3
             cand_rep, _, r_tok, r_lat = backend.repair(
-                task, cand2, critique, self.tier2_model, "tool-augmented-verifier", rng
+                task, cand2, critique, self.tier2_model, self.verifier_name, rng
             )
             rep_calls += 1
             llm_calls += 1
@@ -1098,6 +1396,7 @@ class ParetoAdaptiveRouter(BaseTopology):
             total_lat += r_lat
 
             ok_rep, _ = task.runtime_microcheck(cand_rep)
+            total_lat += MICROCHECK_LATENCY_MS
             if ok_rep or not self.escalate_tier2_rejects:
                 return ExecutionTrace(
                     task_id=task.task_id,
@@ -1117,14 +1416,16 @@ class ParetoAdaptiveRouter(BaseTopology):
                 )
 
         # --- Stage 3: Heterogeneous Dual-Proposer + Smart Disagreement Gate ---
-        cand_a, conf_a, tok_a, lat_a = backend.generate(task, "frontier-70b", rng, variant_slot=0)
+        cand_a, conf_a, tok_a, lat_a = backend.generate(
+            task, self.tier3_primary, rng, variant_slot=0
+        )
         cand_b, conf_b, tok_b, lat_b = backend.generate(
             task, self.tier3_partner, rng, variant_slot=1
         )
         llm_calls += 2
         depth += 1
         total_tok += tok_a + tok_b
-        total_lat += max(lat_a, lat_b) + 4.0
+        total_lat += max(lat_a, lat_b) + MICROCHECK_LATENCY_MS
 
         ok_a, _ = task.runtime_microcheck(cand_a)
         ok_b, _ = task.runtime_microcheck(cand_b)
@@ -1148,13 +1449,13 @@ class ParetoAdaptiveRouter(BaseTopology):
                 metadata={"complexity_score": s_score, "disagreement_gate_shortcircuit": True},
             )
 
-        # Disagreement or microcheck failure: asymmetric tool filter + single joint adjudication
+        # Disagreement or microcheck failure: asymmetric tool filter + discrepancy verification
         if ok_a and not ok_b:
             if conf_a >= 0.68:
                 final_c = cand_a
             else:
                 acc_a, crit_a, v_tok, v_lat = backend.verify(
-                    task, cand_a, "tool-augmented-verifier", rng
+                    task, cand_a, self.verifier_name, rng
                 )
                 ver_calls += 1
                 llm_calls += 1
@@ -1165,7 +1466,7 @@ class ParetoAdaptiveRouter(BaseTopology):
                     final_c = cand_a
                 else:
                     final_c, _, r_tok, r_lat = backend.repair(
-                        task, cand_a, crit_a, "frontier-70b", "tool-augmented-verifier", rng
+                        task, cand_a, crit_a, self.tier3_primary, self.verifier_name, rng
                     )
                     rep_calls += 1
                     llm_calls += 1
@@ -1177,7 +1478,7 @@ class ParetoAdaptiveRouter(BaseTopology):
                 final_c = cand_b
             else:
                 acc_b, crit_b, v_tok, v_lat = backend.verify(
-                    task, cand_b, "tool-augmented-verifier", rng
+                    task, cand_b, self.verifier_name, rng
                 )
                 ver_calls += 1
                 llm_calls += 1
@@ -1188,7 +1489,7 @@ class ParetoAdaptiveRouter(BaseTopology):
                     final_c = cand_b
                 else:
                     final_c, _, r_tok, r_lat = backend.repair(
-                        task, cand_b, crit_b, "frontier-70b", "tool-augmented-verifier", rng
+                        task, cand_b, crit_b, self.tier3_primary, self.verifier_name, rng
                     )
                     rep_calls += 1
                     llm_calls += 1
@@ -1196,10 +1497,11 @@ class ParetoAdaptiveRouter(BaseTopology):
                     total_tok += r_tok
                     total_lat += r_lat
         else:
-            # Single joint discrepancy verification on higher-confidence proposal, fallback to partner/repair
+            # Verify higher-confidence primary proposal; if rejected while backup passed microcheck,
+            # verify backup directly (never apply primary's critique to an unverified backup!).
             primary, backup = (cand_a, cand_b) if conf_a >= conf_b else (cand_b, cand_a)
             acc_p, crit_p, v_tok, v_lat = backend.verify(
-                task, primary, "tool-augmented-verifier", rng
+                task, primary, self.verifier_name, rng
             )
             ver_calls += 1
             llm_calls += 1
@@ -1210,19 +1512,28 @@ class ParetoAdaptiveRouter(BaseTopology):
             if acc_p:
                 final_c = primary
             elif ok_a and ok_b:
-                # Primary rejected on subtle semantic discrepancy while backup passed microcheck:
-                # repair conditioned on discrepancy critique!
-                final_c, _, r_tok, r_lat = backend.repair(
-                    task, backup, crit_p, "frontier-70b", "tool-augmented-verifier", rng
+                acc_bk, crit_bk, v_tok2, v_lat2 = backend.verify(
+                    task, backup, self.verifier_name, rng
                 )
-                rep_calls += 1
+                ver_calls += 1
                 llm_calls += 1
                 depth += 1
-                total_tok += r_tok
-                total_lat += r_lat
+                total_tok += v_tok2
+                total_lat += v_lat2
+                if acc_bk:
+                    final_c = backup
+                else:
+                    final_c, _, r_tok, r_lat = backend.repair(
+                        task, backup, crit_bk, self.tier3_primary, self.verifier_name, rng
+                    )
+                    rep_calls += 1
+                    llm_calls += 1
+                    depth += 1
+                    total_tok += r_tok
+                    total_lat += r_lat
             else:
                 final_c, _, r_tok, r_lat = backend.repair(
-                    task, primary, crit_p, "frontier-70b", "tool-augmented-verifier", rng
+                    task, primary, crit_p, self.tier3_primary, self.verifier_name, rng
                 )
                 rep_calls += 1
                 llm_calls += 1
@@ -1231,6 +1542,7 @@ class ParetoAdaptiveRouter(BaseTopology):
                 total_lat += r_lat
 
         ok_final, _ = task.runtime_microcheck(final_c)
+        total_lat += MICROCHECK_LATENCY_MS
         return ExecutionTrace(
             task_id=task.task_id,
             config_id=self.config_id,

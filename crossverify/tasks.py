@@ -22,15 +22,22 @@ Each ``BenchmarkTask`` separates:
 
 from __future__ import annotations
 
-import ast
 from functools import lru_cache
 import json
 import math
 import re
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+from crossverify.sandbox import (
+    _SAFE_BUILTINS,
+    SandboxedSolveFn,
+    compile_sandboxed_solve,
+    is_strict_int,
+    is_strict_number,
+)
 
 
 @dataclass(frozen=True)
@@ -66,7 +73,7 @@ def extract_prompt_features(prompt: str) -> PromptFeatures:
 
     markers = len(re.findall(r"(?:```|\|\s*\w+|\bJ\s*=|\bu\^\*|\bSource_\w+|\bRule\s+\d+)", prompt))
 
-    # Calibrated smooth sigmoid combination purely over observable prompt signals
+    # Calibrated piecewise-linear clipped combination purely over observable prompt signals
     raw = (
         0.34 * min(char_len / 1150.0, 1.25)
         + 0.30 * min(clause_cnt / 10.0, 1.25)
@@ -94,16 +101,15 @@ class BenchmarkTask:
     prompt: str
     ground_truth: str
     distractors: Tuple[str, str, str]
-    _oracle_fn: Callable[[str], bool]
-    _microcheck_fn: Callable[[str], Tuple[bool, str]]
-    _eval_cache: Dict[str, bool] = None  # type: ignore[assignment]
-    _micro_cache: Dict[str, Tuple[bool, str]] = None  # type: ignore[assignment]
-    _canon_cache: Dict[str, str] = None  # type: ignore[assignment]
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "_eval_cache", {})
-        object.__setattr__(self, "_micro_cache", {})
-        object.__setattr__(self, "_canon_cache", {})
+    _oracle_fn: Callable[[str], bool] = field(compare=False, hash=False, repr=False)
+    _microcheck_fn: Callable[[str], Tuple[bool, str]] = field(
+        compare=False, hash=False, repr=False
+    )
+    _eval_cache: Dict[str, bool] = field(default_factory=dict, compare=False, hash=False, repr=False)
+    _micro_cache: Dict[str, Tuple[bool, str]] = field(
+        default_factory=dict, compare=False, hash=False, repr=False
+    )
+    _canon_cache: Dict[str, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     def evaluate(self, candidate: str) -> bool:
         """Exact deterministic ground-truth evaluation (benchmark scoring only)."""
@@ -155,56 +161,9 @@ class BenchmarkTask:
 # Helper: Safe isolated Python snippet execution for Domain 1 (code_patch)
 # ---------------------------------------------------------------------------
 
-_SAFE_BUILTINS: Dict[str, Any] = {
-    "abs": abs,
-    "all": all,
-    "any": any,
-    "bool": bool,
-    "dict": dict,
-    "enumerate": enumerate,
-    "float": float,
-    "int": int,
-    "isinstance": isinstance,
-    "len": len,
-    "list": list,
-    "max": max,
-    "min": min,
-    "range": range,
-    "reversed": reversed,
-    "round": round,
-    "set": set,
-    "sorted": sorted,
-    "str": str,
-    "sum": sum,
-    "tuple": tuple,
-    "zip": zip,
-    "ValueError": ValueError,
-}
-
-
-def _compile_solve_fn(code_str: str, expected_arity: int) -> Tuple[Any, str]:
-    """Parse AST and compile ``def solve(...)`` inside a restricted builtins namespace."""
-    try:
-        tree = ast.parse(code_str)
-    except SyntaxError as exc:
-        return None, f"syntax_error:{exc.msg}"
-
-    solve_defs = [
-        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "solve"
-    ]
-    if not solve_defs:
-        return None, "missing_solve_function"
-    fn_node = solve_defs[0]
-    if len(fn_node.args.args) != expected_arity:
-        return None, f"arity_mismatch:expected_{expected_arity}_got_{len(fn_node.args.args)}"
-
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            return None, "forbidden_import"
-
-    env: Dict[str, Any] = {"__builtins__": _SAFE_BUILTINS}
-    exec(compile(tree, filename="<candidate_patch>", mode="exec"), env, env)
-    return env.get("solve"), "ok"
+def _compile_solve_fn(code_str: str, expected_arity: int) -> Tuple[Optional[SandboxedSolveFn], str]:
+    """Validate AST strictly and return a subprocess-isolated ``solve(...)`` callable handle."""
+    return compile_sandboxed_solve(code_str, expected_arity)
 
 
 # ---------------------------------------------------------------------------
@@ -266,14 +225,14 @@ def _build_code_patch_tasks() -> List[BenchmarkTask]:
                 fn, status = _compile_solve_fn(cand, 2)
                 if fn is None or status != "ok":
                     return False
-                for a, b in test_pairs:
+                outputs = fn.call_many(test_pairs)
+                for (a, b), out in zip(test_pairs, outputs):
                     expected = (
                         0
                         if a > b
                         else min(cp, sum(1 for x in range(a, b + 1) if (x - off) % st == 0))
                     )
-                    out = fn(a, b)
-                    if not isinstance(out, int) or isinstance(out, bool) or out != expected:
+                    if not is_strict_int(out) or out != expected:
                         return False
                 return True
 
@@ -281,12 +240,11 @@ def _build_code_patch_tasks() -> List[BenchmarkTask]:
                 fn, status = _compile_solve_fn(cand, 2)
                 if fn is None:
                     return False, status
-                # Public invariant smoke check: empty range [10, 2] must be >= 0 and int
-                r_empty = fn(10, 2)
-                r_basic = fn(0, 20)
-                if not isinstance(r_empty, int) or r_empty < 0:
+                # Public invariant smoke check: empty range [10, 2] must be >= 0 and strict int
+                r_empty, r_basic = fn.call_many([(10, 2), (0, 20)])
+                if not is_strict_int(r_empty) or r_empty < 0:
                     return False, "invariant_violation:negative_on_inverted_range"
-                if not isinstance(r_basic, int) or r_basic < 0:
+                if not is_strict_int(r_basic) or r_basic < 0:
                     return False, "invariant_violation:invalid_return_type"
                 return True, "ok"
 
@@ -381,9 +339,9 @@ def _build_code_patch_tasks() -> List[BenchmarkTask]:
                 fn, status = _compile_solve_fn(cand, 1)
                 if fn is None or status != "ok":
                     return False
-                for case in suites:
-                    out = fn(list(case))
-                    if not isinstance(out, int) or out != ref_fn(case):
+                outputs = fn.call_many([(list(case),) for case in suites])
+                for case, out in zip(suites, outputs):
+                    if not is_strict_int(out) or out != ref_fn(case):
                         return False
                 return True
 
@@ -393,7 +351,7 @@ def _build_code_patch_tasks() -> List[BenchmarkTask]:
                     return False, status
                 # Smoke check: degenerate intervals [(6, 2), (4, 4)] must yield 0
                 r_deg = fn([(6, 2), (4, 4)])
-                if not isinstance(r_deg, int) or r_deg != 0:
+                if not is_strict_int(r_deg) or r_deg != 0:
                     return False, "invariant_violation:degenerate_interval_not_zero"
                 return True, "ok"
 
@@ -519,9 +477,9 @@ def _build_code_patch_tasks() -> List[BenchmarkTask]:
                 fn, status = _compile_solve_fn(cand, 2)
                 if fn is None or status != "ok":
                     return False
-                for n_val, elist in suites:
-                    out = fn(n_val, list(elist))
-                    if not isinstance(out, int) or out != ref_solve(n_val, elist):
+                outputs = fn.call_many([(n_val, list(elist)) for n_val, elist in suites])
+                for (n_val, elist), out in zip(suites, outputs):
+                    if not is_strict_int(out) or out != ref_solve(n_val, elist):
                         return False
                 return True
 
@@ -530,10 +488,10 @@ def _build_code_patch_tasks() -> List[BenchmarkTask]:
                 if fn is None:
                     return False, status
                 # Smoke checks: n=0 -> 0; negative edge from 0 -> >= 0; backward edge ignored -> 0
-                if fn(0, [(0, 1, 5)]) != 0:
+                r_zero, r_neg = fn.call_many([(0, [(0, 1, 5)]), (3, [(0, 1, -8), (2, 0, 99)])])
+                if not is_strict_int(r_zero) or r_zero != 0:
                     return False, "invariant_violation:n_zero_must_be_zero"
-                r_neg = fn(3, [(0, 1, -8), (2, 0, 99)])
-                if not isinstance(r_neg, int) or r_neg != 0:
+                if not is_strict_int(r_neg) or r_neg != 0:
                     return False, "invariant_violation:backward_or_negative_stay"
                 return True, "ok"
 
@@ -611,7 +569,7 @@ def _build_scientific_tasks() -> List[BenchmarkTask]:
                 if not isinstance(obj, dict) or "units" not in obj or "order" not in obj:
                     return False, "schema_missing_keys"
                 u = obj["units"]
-                if not (isinstance(u, list) and len(u) == 4 and all(isinstance(x, int) for x in u)):
+                if not (isinstance(u, list) and len(u) == 4 and all(is_strict_int(x) for x in u)):
                     return False, "invalid_units_vector"
                 # Conservation microcheck: pure molar kinetics has M == 0 and T == -1
                 if u[1] != 0 or u[2] != -1:
@@ -754,8 +712,8 @@ def _build_scientific_tasks() -> List[BenchmarkTask]:
                 c_lbl = obj.get("classification")
                 d_val = obj.get("det")
                 sa_val = obj.get("spectral_abscissa")
-                if c_lbl not in valid_labels or not isinstance(d_val, int) or not isinstance(
-                    sa_val, (int, float)
+                if c_lbl not in valid_labels or not is_strict_int(d_val) or not is_strict_number(
+                    sa_val
                 ):
                     return False, "schema_invalid"
                 # Public algebraic consistency check between classification, det sign, and abscissa sign
@@ -885,9 +843,9 @@ def _build_scientific_tasks() -> List[BenchmarkTask]:
                 us = obj.get("u_star")
                 if (
                     reg not in ("turing_unstable", "dispersion_stable")
-                    or not isinstance(fn_sq, (int, float))
-                    or not isinstance(da, (int, float))
-                    or not isinstance(us, (int, float))
+                    or not is_strict_number(fn_sq)
+                    or not is_strict_number(da)
+                    or not is_strict_number(us)
                 ):
                     return False, "schema_invalid"
                 if fn_sq <= 0.0 or us <= 0.0:

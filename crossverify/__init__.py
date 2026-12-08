@@ -30,6 +30,21 @@ from crossverify.live_suite import (
     extract_clean_code,
     extract_clean_json,
 )
+from crossverify.holdout import (
+    BANK_HASH,
+    CachedLiveRunner,
+    HoldoutLiveClient,
+    build_fresh_holdout_bank,
+    holdout_zero_oracle_microcheck,
+    parse_int_array,
+    parse_live_verdict,
+    parse_review_verdict,
+)
+from crossverify.sandbox import (
+    SandboxedSolveFn,
+    compile_sandboxed_solve,
+    validate_solve_ast,
+)
 from crossverify.topologies import (
     MODEL_REGISTRY,
     VERIFIER_REGISTRY,
@@ -46,6 +61,7 @@ from crossverify.topologies import (
     SinglePass,
     VerifierSpec,
     build_benchmark_configurations,
+    parse_structured_review_verdict,
 )
 
 __version__ = "0.3.0"
@@ -88,4 +104,16 @@ __all__ = [
     "AdversarialDebateDAG",
     "ParetoAdaptiveRouter",
     "build_benchmark_configurations",
+    "parse_structured_review_verdict",
+    "BANK_HASH",
+    "build_fresh_holdout_bank",
+    "holdout_zero_oracle_microcheck",
+    "parse_int_array",
+    "parse_live_verdict",
+    "parse_review_verdict",
+    "CachedLiveRunner",
+    "HoldoutLiveClient",
+    "SandboxedSolveFn",
+    "compile_sandboxed_solve",
+    "validate_solve_ast",
 ]

@@ -4,20 +4,26 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import hashlib
 import json
 from math import comb
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-if __package__:
-    from .build_fresh_holdout import BANK, ROOT
-else:
-    from build_fresh_holdout import BANK, ROOT
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
+from crossverify.holdout import (
+    BANK_HASH,
+    is_right,
+    stable_hash,
+    verdict_from_batch_entry as verdict,
+)
+
+BANK = ROOT / "data" / "fresh_holdout.json"
 OUT = ROOT / "results" / "fresh_holdout"
-BANK_HASH = "a7598623646ff8012801ee4db2d3e65f675be802ba7686ac4d7344afb28b2e3c"
 MODEL = "gpt-6.2-sol"
 GROUPS = [[f"F{i:02d}" for i in range(j, 25, 6)] for j in range(1, 7)]
 ROLES = {
@@ -40,12 +46,6 @@ PREFIX = (
 )
 
 
-def stable_hash(value):
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-
-
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -63,16 +63,6 @@ def parse_response(text):
     except (json.JSONDecodeError, TypeError):
         return {}
     return result if isinstance(result, dict) else {}
-
-
-def is_right(answer, key):
-    return isinstance(answer, list) and all(type(x) is int for x in answer) and answer == key
-
-
-def verdict(value):
-    if isinstance(value, dict) and value.get("verdict") in ("ACCEPT", "REJECT"):
-        return value["verdict"]
-    return "INVALID"
 
 
 def run_call(stage, index, items, collect, roles, out):
@@ -124,9 +114,20 @@ def run_call(stage, index, items, collect, roles, out):
             errors="replace",
             timeout=300,
         )
-    events = [json.loads(line) for line in process.stdout.splitlines() if line.strip()]
-    if process.returncode or not any(e.get("type") == "turn.completed" for e in events):
-        raise RuntimeError(f"CLI transport failure for {stage} batch {index}; no response score")
+    if process.returncode != 0:
+        err_detail = (process.stderr or process.stdout or "").strip()[:300]
+        raise RuntimeError(
+            f"CLI transport failure for {stage} batch {index} "
+            f"(exit={process.returncode}): {err_detail}"
+        )
+    try:
+        events = [json.loads(line) for line in process.stdout.splitlines() if line.strip()]
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Malformed JSONL output from CLI for {stage} batch {index}: {exc}"
+        ) from exc
+    if not any(e.get("type") == "turn.completed" for e in events):
+        raise RuntimeError(f"CLI transport failure for {stage} batch {index}; no turn.completed event")
     outputs = []
     for event in events:
         if event.get("type") in ("item.started", "item.completed"):
@@ -154,8 +155,9 @@ def run_call(stage, index, items, collect, roles, out):
     return record
 
 
-def run(collect, high_effort=False):
+def run(collect, high_effort=False, dry_run=False, output_dir=None):
     out = OUT / "higher_effort" if high_effort else OUT
+    dest_dir = Path(output_dir) if output_dir is not None else out
     roles = {
         role: ("high" if high_effort and role != "review" else effort, instructions)
         for role, (effort, instructions) in ROLES.items()
@@ -253,7 +255,8 @@ def run(collect, high_effort=False):
         usage=usage,
         paired=paired,
     )
-    save(out / "paired_results.json", result)
+    if not dry_run:
+        save(dest_dir / "paired_results.json", result)
     print(json.dumps(summary))
     return result
 
@@ -270,5 +273,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Replay the secondary high-effort generator and repair condition",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Replay and print summary without overwriting results files.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to write paired_results.json instead of results/fresh_holdout.",
+    )
     args = parser.parse_args()
-    run(args.collect, args.high_effort)
+    run(args.collect, args.high_effort, dry_run=args.dry_run, output_dir=args.output_dir)

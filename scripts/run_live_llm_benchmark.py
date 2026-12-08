@@ -22,13 +22,11 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import copy
-import hashlib
 import inspect
 import json
 import os
 import random
 import sys
-import threading
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -41,6 +39,12 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from crossverify.editorial_style import (
+    exact_binomial_two_sided_p,
+    holm_adjust,
+    paired_bootstrap_pp,
+)
+from crossverify.holdout import CachedLiveRunner, parse_live_verdict
 from crossverify.live_suite import (
     _compile_live_solve,
     build_live_evaluation_suite,
@@ -111,6 +115,7 @@ def zero_oracle_semantic_consensus(task: BenchmarkTask, txt_a: str, txt_b: str) 
 
         pnames = [p.lower() for p in tree_a(fn_a).parameters.keys()]
         rng = random.Random(202605)
+        fuzz_cases: List[Tuple[Any, ...]] = []
         for _ in range(8):
             if arity_found == 2 and ("edge" in pnames[1] or "graph" in pnames[1]):
                 nv = rng.randint(0, 5)
@@ -131,103 +136,26 @@ def zero_oracle_semantic_consensus(task: BenchmarkTask, txt_a: str, txt_b: str) 
             else:
                 arr = [rng.randint(-9, 12) for _ in range(rng.randint(0, 7))]
                 args = (arr,)
-            if fn_a(*copy.deepcopy(args)) != fn_b(*copy.deepcopy(args)):
-                return False
-        return True
+            fuzz_cases.append(args)
+        outs_a = fn_a.call_many(copy.deepcopy(fuzz_cases))
+        outs_b = fn_b.call_many(copy.deepcopy(fuzz_cases))
+        return all(
+            type(a) is type(b) and a == b for a, b in zip(outs_a, outs_b)
+        )
     except Exception:
         return False
 
 
-class CachedLiveRunner:
-    """Thread-safe live API runner persisting verbatim LLM traces in JSONL."""
-
-    def __init__(self, client: LiveAnthropicMessagesBackend, trace_path: Path) -> None:
-        self.client = client
-        self.trace_path = trace_path
-        self.trace_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._cache: Dict[str, Dict[str, Any]] = {}
-        self.used_keys: set[str] = set()
-        if self.trace_path.exists():
-            for line in self.trace_path.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    rec = json.loads(line)
-                    self._cache[rec["call_key"]] = rec
-
-    @staticmethod
-    def _make_key(
-        model: str,
-        disable_thinking: bool,
-        temperature: float,
-        slot: int,
-        role: str,
-        task_id: str,
-        prompt: str,
-    ) -> str:
-        raw = f"{model}|nt={int(disable_thinking)}|t={temperature:.2f}|s={slot}|{role}|{task_id}|{prompt}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
-
-    def invoke(
-        self,
-        *,
-        task_id: str,
-        role: str,
-        model: str,
-        prompt: str,
-        disable_thinking: bool = False,
-        temperature: float = 0.0,
-        max_tokens: int = 16384,
-        slot: int = 0,
-    ) -> Dict[str, Any]:
-        key = self._make_key(model, disable_thinking, temperature, slot, role, task_id, prompt)
-        with self._lock:
-            hit = self._cache.get(key)
-            self.used_keys.add(key)
-        # Protocol failures are observed outcomes. Retrying them selectively biases the evaluation.
-        if hit is not None:
-            return hit
-
-        if self.client is None:
-            raise RuntimeError(
-                f"Cache miss for ({model}, role={role}, task={task_id}). "
-                "Set CROSSVERIFY_API_KEY and CROSSVERIFY_BASE_URL to issue new live API calls."
-            )
-
-        system_msg = (
-            "You are a precise scientific and algorithmic reasoning engine. "
-            "Follow all output schema constraints strictly and output ONLY the requested Python function or raw JSON."
+def build_verify_prompt(task: BenchmarkTask, candidate: str, reasoning_first: bool = False) -> str:
+    if reasoning_first:
+        return (
+            "You are an independent technical reviewer auditing a candidate answer. "
+            "Independently re-derive every boundary condition, algebraic sign, exponent, or table rule. "
+            "First write your concise mathematical analysis, then decide ACCEPT or REJECT.\n\n"
+            f"### Problem\n{task.prompt}\n\n"
+            f"### Candidate Answer\n{candidate}\n\n"
+            'Reply ONLY with raw JSON `{"analysis": "concise derivation", "verdict": "ACCEPT" | "REJECT", "critique": "specific correction if rejected"}`.'
         )
-        res = self.client.call_messages(
-            model=model,
-            user_prompt=prompt,
-            system_prompt=system_msg,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            disable_thinking=disable_thinking,
-        )
-        record = {
-            "call_key": key,
-            "task_id": task_id,
-            "role": role,
-            "model": model,
-            "thinking_disabled": disable_thinking,
-            "temperature": temperature,
-            "slot": slot,
-            "input_tokens": res["input_tokens"],
-            "output_tokens": res["output_tokens"],
-            "reasoning_tokens": res["reasoning_tokens"],
-            "total_tokens": res["total_tokens"],
-            "latency_ms": res["latency_ms"],
-            "text": res["text"],
-        }
-        with self._lock:
-            self._cache[key] = record
-            with self.trace_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        return record
-
-
-def build_verify_prompt(task: BenchmarkTask, candidate: str) -> str:
     return (
         "You are an independent technical reviewer auditing a candidate answer. "
         "Independently re-derive every boundary condition, algebraic sign, exponent, or table rule. "
@@ -238,21 +166,9 @@ def build_verify_prompt(task: BenchmarkTask, candidate: str) -> str:
     )
 
 
-def parse_verdict(raw_txt: str) -> Tuple[bool, str]:
-    import re as _re
-
-    try:
-        obj = extract_clean_json(raw_txt)
-        v = str(obj.get("verdict", "")).upper()
-        crit = str(obj.get("critique", raw_txt))
-        has_acc = bool(_re.search(r"\bACCEPT\b", v))
-        has_rej = bool(_re.search(r"\bREJECT\b", v))
-        return (has_acc and not has_rej), crit
-    except Exception:
-        up = raw_txt.upper()
-        has_acc = bool(_re.search(r'\bVERDICT\b[^A-Z]{0,12}\bACCEPT\b|"ACCEPT"', up))
-        has_rej = bool(_re.search(r'\bVERDICT\b[^A-Z]{0,12}\bREJECT\b|"REJECT"', up))
-        return (has_acc and not has_rej), raw_txt.strip()
+def parse_verdict(raw_txt: str) -> Tuple[str, str]:
+    """Return ``('ACCEPT' | 'REJECT' | 'INVALID', critique)`` via strict JSON verdict parsing."""
+    return parse_live_verdict(raw_txt)
 
 
 def build_repair_prompt(task: BenchmarkTask, prev_cand: str, critique: str) -> str:
@@ -279,6 +195,9 @@ def build_judge_prompt(task: BenchmarkTask, cand_a: str, model_a: str, cand_b: s
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Only replay local records, even if API credentials are configured.")
+    parser.add_argument("--dry-run", action="store_true", help="Compute and print metrics without overwriting JSON/CSV outputs.")
+    parser.add_argument("--output-dir", type=Path, default=None, help="Optional directory to write JSON/CSV outputs.")
+    parser.add_argument("--reasoning-first", action="store_true", help="Use analysis-before-verdict prompt schema for new live calls.")
     args = parser.parse_args()
     api_key = "" if args.offline else (os.environ.get("CROSSVERIFY_API_KEY") or os.environ.get("ANTHROPIC_API_KEY") or "")
     base_url = os.environ.get("CROSSVERIFY_BASE_URL", "https://api.anthropic.com")
@@ -286,6 +205,7 @@ def main() -> None:
     t_global = time.perf_counter()
     suite = build_live_evaluation_suite()
     results_dir = ROOT / "results"
+    out_dir = args.output_dir if args.output_dir is not None else results_dir
     trace_path = results_dir / "live_llm_traces.jsonl"
     client = (
         LiveAnthropicMessagesBackend(api_key=api_key, base_url=base_url, timeout=85.0, max_retries=3)
@@ -392,11 +312,12 @@ def main() -> None:
             lat = r0["latency_ms"]
 
             micro_failed = False
+            verdict_status = "ACCEPT"
             if use_microcheck:
                 ok_m, reason_m = task.runtime_microcheck(cand0)
                 if not ok_m:
                     micro_failed = True
-                    accepted = False
+                    verdict_status = "REJECT"
                     critique = f"Deterministic runtime micro-check failed ({reason_m}). Fix syntax/schema/invariant violations."
                     v_raw = critique
                 else:
@@ -404,37 +325,33 @@ def main() -> None:
                         task_id=task.task_id,
                         role=f"verify_{cfg_id}",
                         model=v_model,
-                        prompt=build_verify_prompt(task, cand0),
+                        prompt=build_verify_prompt(task, cand0, reasoning_first=args.reasoning_first),
                         disable_thinking=v_nt,
                         temperature=0.0,
                         max_tokens=v_mt,
                     )
                     tok += v_res["total_tokens"]
                     lat += v_res["latency_ms"]
-                    accepted, critique = parse_verdict(v_res["text"])
+                    verdict_status, critique = parse_verdict(v_res["text"])
                     v_raw = v_res["text"]
             else:
                 v_res = runner.invoke(
                     task_id=task.task_id,
                     role=f"verify_{cfg_id}",
                     model=v_model,
-                    prompt=build_verify_prompt(task, cand0),
+                    prompt=build_verify_prompt(task, cand0, reasoning_first=args.reasoning_first),
                     disable_thinking=v_nt,
                     temperature=0.0,
                     max_tokens=v_mt,
                 )
                 tok += v_res["total_tokens"]
                 lat += v_res["latency_ms"]
-                accepted, critique = parse_verdict(v_res["text"])
+                verdict_status, critique = parse_verdict(v_res["text"])
                 v_raw = v_res["text"]
 
-            if accepted:
-                final_cand = cand0
-                c1_ok = c0_ok
-                repaired = False
-            else:
-                # For uncalibrated weak-critic harm audit, repair uses fast non-thinking pass or guided pass
-                # Wait: even strong model conditioned on authoritative reviewer critique can corrupt! Let's test REAL g_model repair!
+            # Cleanly separate INVALID protocol failures from explicit REJECT:
+            # only explicit REJECT (or deterministic microcheck failure) triggers repair.
+            if verdict_status == "REJECT":
                 rep_res = runner.invoke(
                     task_id=task.task_id,
                     role=f"repair_{cfg_id}",
@@ -449,13 +366,18 @@ def main() -> None:
                 final_cand = rep_res["text"]
                 c1_ok = task.evaluate(final_cand)
                 repaired = True
+            else:
+                final_cand = cand0
+                c1_ok = c0_ok
+                repaired = False
 
             return {
                 "task_id": task.task_id,
                 "domain": task.domain,
                 "difficulty": task.difficulty,
                 "c0_ok": c0_ok,
-                "accepted": accepted,
+                "verdict_status": verdict_status,
+                "accepted": verdict_status != "REJECT",
                 "repaired": repaired,
                 "micro_failed": micro_failed,
                 "is_correct": c1_ok,
@@ -470,31 +392,44 @@ def main() -> None:
         with concurrent.futures.ThreadPoolExecutor(max_workers=14) as ex:
             rows = list(ex.map(process_task, suite))
 
-        # Compute exact empirical Markov transition statistics!
+        # Compute exact empirical Markov transition statistics separating explicit REJECT vs INVALID!
         n_total = len(rows)
         c0_list = [r for r in rows if r["c0_ok"]]
         i0_list = [r for r in rows if not r["c0_ok"]]
-        c0_rej = [r for r in c0_list if not r["accepted"]]
-        i0_acc = [r for r in i0_list if r["accepted"]]
-        i0_rej = [r for r in i0_list if not r["accepted"]]
+        c0_exp_rej = [r for r in c0_list if r["verdict_status"] == "REJECT"]
+        c0_inv = [r for r in c0_list if r["verdict_status"] == "INVALID"]
+        i0_acc = [r for r in i0_list if r["verdict_status"] == "ACCEPT"]
+        i0_inv = [r for r in i0_list if r["verdict_status"] == "INVALID"]
+        i0_exp_rej = [r for r in i0_list if r["verdict_status"] == "REJECT"]
 
         p0_hat = len(c0_list) / n_total
-        alpha_hat = len(c0_rej) / max(len(c0_list), 1)
-        beta_hat = len(i0_acc) / max(len(i0_list), 1)
-        q_c2i_hat = sum(1 for r in c0_rej if not r["is_correct"]) / max(len(c0_rej), 1)
-        q_i2c_hat = sum(1 for r in i0_rej if r["is_correct"]) / max(len(i0_rej), 1)
+        alpha_hat = len(c0_exp_rej) / max(len(c0_list), 1)
+        beta_explicit_hat = len(i0_acc) / max(len(i0_list), 1)
+        # Effective non-repair rate on incorrect candidates (ACCEPT or INVALID retains initial I)
+        beta_non_repair_hat = (len(i0_acc) + len(i0_inv)) / max(len(i0_list), 1)
+        q_c2i_hat = sum(1 for r in c0_exp_rej if not r["is_correct"]) / max(len(c0_exp_rej), 1)
+        q_i2c_hat = sum(1 for r in i0_exp_rej if r["is_correct"]) / max(len(i0_exp_rej), 1)
 
         p1_emp = sum(1 for r in rows if r["is_correct"]) / n_total
-        # Verify exact Markov identity: p1_theory == p0*(1 - alpha*q_c2i) + (1 - p0)*(1 - beta)*q_i2c
+        # Exact 1-step Markov identity: p1 = p0*(1 - alpha*q_c2i) + (1 - p0)*(1 - beta_non_repair)*q_i2c
         vp = VerificationParams(
             p0=float(np.clip(p0_hat, 1e-4, 0.9999)),
             alpha=float(np.clip(alpha_hat, 0.0, 1.0)),
-            beta=float(np.clip(beta_hat, 0.0, 1.0)),
+            beta=float(np.clip(beta_non_repair_hat, 0.0, 1.0)),
             q_i2c=float(np.clip(q_i2c_hat, 0.0, 1.0)),
             q_c2i=float(np.clip(q_c2i_hat, 0.0, 1.0)),
         )
         chain = MarkovVerifierChain(vp)
         p1_theory = chain.accuracy_at_step(1, early_stop=True)
+
+        fixed_cnt = sum(1 for r in rows if (not r["c0_ok"]) and r["is_correct"])
+        broken_cnt = sum(1 for r in rows if r["c0_ok"] and (not r["is_correct"]))
+        raw_p = exact_binomial_two_sided_p(fixed_cnt, broken_cnt)
+        d_pp, ci_lo, ci_hi = paired_bootstrap_pp(
+            [int(r["is_correct"]) for r in rows],
+            [int(r["c0_ok"]) for r in rows],
+            seed=2026,
+        )
 
         harm_cases = [
             {
@@ -505,7 +440,7 @@ def main() -> None:
                 "false_verifier_critique": r["critique"][:360],
                 "corrupted_repaired_answer": r["final_cand"][:360],
             }
-            for r in c0_rej
+            for r in c0_exp_rej
             if not r["is_correct"]
         ]
         false_reject_cases = [
@@ -517,7 +452,7 @@ def main() -> None:
                 "false_verifier_critique": r["critique"][:360],
                 "survived_repair": bool(r["is_correct"]),
             }
-            for r in c0_rej
+            for r in c0_exp_rej
         ]
 
         audit = {
@@ -526,23 +461,31 @@ def main() -> None:
             "p1_empirical": p1_emp,
             "p1_markov_formula": p1_theory,
             "net_gain_pp": (p1_emp - p0_hat) * 100.0,
+            "paired_bootstrap_95ci_pp": [d_pp, ci_lo, ci_hi],
+            "paired_exact_binomial_p": raw_p,
             "alpha_false_rejection": alpha_hat,
-            "beta_false_acceptance": beta_hat,
+            "beta_false_acceptance": beta_explicit_hat,
+            "beta_non_repair_effective": beta_non_repair_hat,
             "q_i2c_recovery": q_i2c_hat,
             "q_c2i_corruption": q_c2i_hat,
             "critical_alpha_star": chain.critical_alpha(),
             "is_in_harm_regime": bool(chain.one_step_gain() < 0.0),
             "n_initial_correct": len(c0_list),
-            "n_false_rejections": len(c0_rej),
-            "n_corrupted_by_critic": len(harm_cases),
-            "n_recovered_by_critic": sum(1 for r in i0_rej if r["is_correct"]),
+            "n_final_correct": sum(1 for r in rows if r["is_correct"]),
+            "n_explicit_false_rejections": len(c0_exp_rej),
+            "n_false_rejections": len(c0_exp_rej),
+            "n_invalid_protocol": len(c0_inv) + len(i0_inv),
+            "n_invalid_on_correct": len(c0_inv),
+            "n_invalid_on_incorrect": len(i0_inv),
+            "n_corrupted_by_critic": broken_cnt,
+            "n_recovered_by_critic": fixed_cnt,
             "harm_case_studies": harm_cases[:5],
             "false_rejection_examples": false_reject_cases[:5],
         }
         print(
             f"  [S3 Audit] {cfg_id:30s} | p0={p0_hat*100:5.1f}% -> p1={p1_emp*100:5.1f}% "
-            f"(Delta={audit['net_gain_pp']:+5.2f} pp) | alpha={alpha_hat:.3f}, beta={beta_hat:.3f}, "
-            f"false_rej={len(c0_rej)}, corrupted={len(harm_cases)}"
+            f"(Delta={audit['net_gain_pp']:+5.2f} pp) | alpha={alpha_hat:.3f}, beta={beta_explicit_hat:.3f}, "
+            f"exp_false_rej={len(c0_exp_rej)}, invalid={len(c0_inv)+len(i0_inv)}, corrupted={broken_cnt}"
         )
         return rows, audit
 
@@ -583,8 +526,16 @@ def main() -> None:
         use_microcheck=True,
     )
 
-    # ------------------------------------------------------------------
-    # Step 3: S4 Heterogeneous Debate DAG & S5 ParetoAdaptiveRouter (5-Fold Out-of-Fold CV!)
+    s3_audits_all = [
+        s3_ds_weak_audit,
+        s3_mm_weak_audit,
+        s3_glm_weak_audit,
+        s3_ds_toolglm_audit,
+        s3_mm_toolglm_audit,
+    ]
+    s3_holm_ps = holm_adjust([a["paired_exact_binomial_p"] for a in s3_audits_all])
+    for aud, p_adj in zip(s3_audits_all, s3_holm_ps):
+        aud["holm_adjusted_p"] = p_adj
     # ------------------------------------------------------------------
     print("[LiveBench] Running S4 Heterogeneous Debate DAG & S5 ParetoAdaptiveRouter (5-Fold Out-of-Fold CV)...")
 
@@ -653,9 +604,10 @@ def main() -> None:
         tok = 0
         lat = 2.0  # local feature extraction + differential fuzzing overhead (ms)
         t1_valid_cands: List[Tuple[str, str]] = []  # (family_tag, text)
+        tier1_attempted = s_score <= tau_easy
 
         # Tier 1: Fast Dual-Family Consensus Probe (DeepSeek-Flash x Qwen3.8-Flash, no-think)
-        if s_score <= tau_easy:
+        if tier1_attempted:
             r_ds = get_s1(task, "deepseek-flash", True, 4096)
             r_qw = get_s1(task, "qwen3.8-flash", True, 4096)
             tok += r_ds["total_tokens"] + r_qw["total_tokens"]
@@ -702,8 +654,10 @@ def main() -> None:
             tok += cached_mimo["total_tokens"]
             lat += cached_mimo["latency_ms"]
             ok_mimo, _ = task.runtime_microcheck(cached_mimo["text"])
+            # If Tier 1 was skipped (medium complexity band), MiMo + microcheck exits Tier 2;
+            # if Tier 1 WAS attempted, require cross-family consensus with a valid Tier-1 candidate.
             if ok_mimo and (
-                not t1_valid_cands
+                (not tier1_attempted)
                 or any(zero_oracle_semantic_consensus(task, cached_mimo["text"], c_txt) for _, c_txt in t1_valid_cands)
             ):
                 return {
@@ -851,7 +805,13 @@ def main() -> None:
         if any("router_tier" in r for r in rows):
             tier_cnt = Counter(r["router_tier"] for r in rows)
             out["router_tier_fractions"] = {k: v / len(rows) for k, v in tier_cnt.items()}
-            t3_rows = [r for r in rows if r["router_tier"] == "tier3_hetero_gate"]
+            # Include BOTH short-circuited (tier3_hetero_gate) and escalated (tier3_quorum_arbiter)
+            # Tier-3 items in the denominator!
+            t3_rows = [
+                r
+                for r in rows
+                if r["router_tier"] in ("tier3_hetero_gate", "tier3_quorum_arbiter")
+            ]
             out["tier3_disagreement_shortcircuit_rate"] = (
                 float(np.mean([r["shortcircuit"] for r in t3_rows])) if t3_rows else 0.0
             )
@@ -964,18 +924,19 @@ def main() -> None:
 
     used_verdicts = [runner._cache[key] for key in runner.used_keys if runner._cache[key]["role"].startswith("verify_")]
     structured_verdicts = 0
-    text_fallback_calls = 0
-    rejected_without_exact_verdict = 0
+    explicit_accept_verdicts = 0
+    explicit_reject_verdicts = 0
+    invalid_protocol_verdicts = 0
     for rec in used_verdicts:
-        try:
-            verdict = extract_clean_json(rec["text"]).get("verdict", "")
-        except ValueError:
-            text_fallback_calls += 1
-            verdict = ""
-        if str(verdict).strip().upper() in {"ACCEPT", "REJECT"}:
+        v_stat, _ = parse_verdict(rec["text"])
+        if v_stat == "ACCEPT":
             structured_verdicts += 1
-        elif not parse_verdict(rec["text"])[0]:
-            rejected_without_exact_verdict += 1
+            explicit_accept_verdicts += 1
+        elif v_stat == "REJECT":
+            structured_verdicts += 1
+            explicit_reject_verdicts += 1
+        else:
+            invalid_protocol_verdicts += 1
 
     payload = {
         "benchmark_name": "CrossVerify-Live-45 (archived multi-family API responses)",
@@ -985,11 +946,18 @@ def main() -> None:
         "verifier_protocol": {
             "used_verifier_calls": len(used_verdicts),
             "extractable_exact_verdict": structured_verdicts,
-            "text_fallback_calls": text_fallback_calls,
-            "rejected_without_exact_verdict": rejected_without_exact_verdict,
+            "explicit_accept_verdicts": explicit_accept_verdicts,
+            "explicit_reject_verdicts": explicit_reject_verdicts,
+            "invalid_protocol_verdicts": invalid_protocol_verdicts,
+            "invalid_handling": "Fail-safe retain initial answer (never counted as explicit false rejection)",
+            "verdict_first_prompt_note": (
+                "Archived Live-45 reviews used verdict-first JSON schema ({verdict, critique}); "
+                "non-thinking qwen3.8-flash occasionally emitted initial REJECT before deriving ACCEPT in prose."
+            ),
         },
         "latency_protocol": "Critical path reconstructed from recorded call times and local overhead assumptions. Parallel calls use their maximum latency.",
         "unique_calls_used": len(runner.used_keys),
+        "unused_archived_calls": len(runner._cache) - len(runner.used_keys),
         "router_task_results": {"eco": s5_eco_rows, "strict": s5_strict_rows},
         "num_tasks": len(suite),
         "num_configurations": len(summaries),
@@ -1012,19 +980,9 @@ def main() -> None:
             "knee_point_config_id": knee.config_id,
             "pareto_2d_frontier_ids": [p.config_id for p in front2d],
         },
-        "markov_live_audits": [
-            s3_ds_weak_audit,
-            s3_mm_weak_audit,
-            s3_glm_weak_audit,
-            s3_ds_toolglm_audit,
-            s3_mm_toolglm_audit,
-        ],
+        "markov_live_audits": s3_audits_all,
         "configurations": summaries,
     }
-
-    (results_dir / "live_llm_benchmark.json").write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
 
     df_rows = []
     for s in summaries:
@@ -1045,7 +1003,12 @@ def main() -> None:
             }
         )
     df = pd.DataFrame(df_rows)
-    df.to_csv(results_dir / "live_llm_comparison.csv", index=False)
+    if not args.dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "live_llm_benchmark.json").write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        df.to_csv(out_dir / "live_llm_comparison.csv", index=False)
 
     print("\n=== LIVE MULTI-FAMILY LLM BENCHMARK COMPLETE ===")
     print(df.to_string(index=False))

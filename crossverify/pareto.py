@@ -10,6 +10,7 @@ systems objectives:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -36,15 +37,23 @@ class ConfigPoint:
         return asdict(self)
 
 
-def dominates_2d(a: ConfigPoint, b: ConfigPoint, tol: float = 1e-12) -> bool:
-    """Return True iff ``a`` Pareto-dominates ``b`` on (Accuracy up, Token Cost down)."""
+def dominates_2d(a: ConfigPoint, b: ConfigPoint, tol: float = 0.0) -> bool:
+    """Return True iff ``a`` Pareto-dominates ``b`` on (Accuracy up, Token Cost down).
+
+    Uses exact strict partial-order comparison (``tol=0.0``) by default to guarantee
+    transitivity and irreflexivity.
+    """
     not_worse = (a.accuracy >= b.accuracy - tol) and (a.mean_tokens <= b.mean_tokens + tol)
     strictly_better = (a.accuracy > b.accuracy + tol) or (a.mean_tokens < b.mean_tokens - tol)
     return bool(not_worse and strictly_better)
 
 
-def dominates_3d(a: ConfigPoint, b: ConfigPoint, tol: float = 1e-12) -> bool:
-    """Return True iff ``a`` Pareto-dominates ``b`` on (Accuracy up, Cost down, P95 Latency down)."""
+def dominates_3d(a: ConfigPoint, b: ConfigPoint, tol: float = 0.0) -> bool:
+    """Return True iff ``a`` Pareto-dominates ``b`` on (Accuracy up, Cost down, P95 Latency down).
+
+    Uses exact strict partial-order comparison (``tol=0.0``) by default; non-zero coordinate
+    tolerances in 3D can form non-transitive cycles ``B > A > C > B``.
+    """
     not_worse = (
         (a.accuracy >= b.accuracy - tol)
         and (a.mean_tokens <= b.mean_tokens + tol)
@@ -58,10 +67,18 @@ def dominates_3d(a: ConfigPoint, b: ConfigPoint, tol: float = 1e-12) -> bool:
     return bool(not_worse and strictly_better)
 
 
+def _validate_finite_objectives(points: Sequence[ConfigPoint], require_3d: bool = False) -> None:
+    for p in points:
+        vals = (p.accuracy, p.mean_tokens, p.p95_latency_ms) if require_3d else (p.accuracy, p.mean_tokens)
+        if not all(math.isfinite(v) for v in vals):
+            raise ValueError(f"Non-finite objective value in ConfigPoint {p.config_id!r}: {vals}")
+
+
 def pareto_frontier_2d(points: Sequence[ConfigPoint]) -> List[ConfigPoint]:
     """Extract the exact 2D Pareto frontier on (mean_tokens down, accuracy up), sorted by cost."""
     if not points:
         return []
+    _validate_finite_objectives(points, require_3d=False)
     frontier: List[ConfigPoint] = []
     for i, cand in enumerate(points):
         dominated = False
@@ -72,8 +89,7 @@ def pareto_frontier_2d(points: Sequence[ConfigPoint]) -> List[ConfigPoint]:
         if not dominated:
             # Deduplicate identical objective tuples consistently
             if not any(
-                abs(f.accuracy - cand.accuracy) <= 1e-12
-                and abs(f.mean_tokens - cand.mean_tokens) <= 1e-12
+                f.accuracy == cand.accuracy and f.mean_tokens == cand.mean_tokens
                 for f in frontier
             ):
                 frontier.append(cand)
@@ -82,11 +98,22 @@ def pareto_frontier_2d(points: Sequence[ConfigPoint]) -> List[ConfigPoint]:
 
 
 def pareto_frontier_3d(points: Sequence[ConfigPoint]) -> List[ConfigPoint]:
-    """Extract the exact 3D non-dominated frontier on (Accuracy up, Cost down, P95 Latency down)."""
+    """Extract the exact deduplicated 3D non-dominated frontier on (Accuracy up, Cost down, P95 down)."""
     if not points:
         return []
     ranks, _ = fast_non_dominated_sort_3d(points)
-    return ranks[0] if ranks else []
+    if not ranks:
+        return []
+    deduped: List[ConfigPoint] = []
+    for cand in ranks[0]:
+        if not any(
+            f.accuracy == cand.accuracy
+            and f.mean_tokens == cand.mean_tokens
+            and f.p95_latency_ms == cand.p95_latency_ms
+            for f in deduped
+        ):
+            deduped.append(cand)
+    return deduped
 
 
 def fast_non_dominated_sort_3d(
@@ -100,6 +127,7 @@ def fast_non_dominated_sort_3d(
     n = len(points)
     if n == 0:
         return [], {}
+    _validate_finite_objectives(points, require_3d=True)
 
     dominated_sets: List[List[int]] = [[] for _ in range(n)]
     dom_counts = np.zeros(n, dtype=np.int64)
@@ -139,6 +167,10 @@ def fast_non_dominated_sort_3d(
         for pt in front_pts:
             rank_map[pt.config_id] = rank
 
+    assigned = sum(len(front) for front in ranked_fronts)
+    assert assigned == n, (
+        f"fast_non_dominated_sort_3d assigned {assigned}/{n} points; dominance relation must be acyclic."
+    )
     return ranked_fronts, rank_map
 
 
@@ -237,8 +269,8 @@ def compute_hypervolume_3d(
 
 
 def compute_marginal_token_utility(frontier_2d: Sequence[ConfigPoint]) -> List[Dict[str, Any]]:
-    """Compute marginal accuracy gain per +1,000 tokens along the sorted 2D Pareto frontier."""
-    sorted_front = sorted(frontier_2d, key=lambda p: (p.mean_tokens, -p.accuracy))
+    """Compute marginal accuracy gain per +1,000 tokens along the exact 2D Pareto frontier."""
+    sorted_front = pareto_frontier_2d(frontier_2d)
     results: List[Dict[str, Any]] = []
     for idx, pt in enumerate(sorted_front):
         if idx == 0:
@@ -256,8 +288,10 @@ def compute_marginal_token_utility(frontier_2d: Sequence[ConfigPoint]) -> List[D
         else:
             prev = sorted_front[idx - 1]
             d_acc_pp = (pt.accuracy - prev.accuracy) * 100.0
-            d_tok = max(pt.mean_tokens - prev.mean_tokens, 1e-9)
-            mtu = d_acc_pp / (d_tok / 1000.0)
+            d_tok = pt.mean_tokens - prev.mean_tokens
+            mtu: Optional[float] = (
+                float(d_acc_pp / (d_tok / 1000.0)) if d_tok > 1e-12 else None
+            )
             results.append(
                 {
                     "config_id": pt.config_id,
@@ -266,19 +300,23 @@ def compute_marginal_token_utility(frontier_2d: Sequence[ConfigPoint]) -> List[D
                     "mean_tokens": pt.mean_tokens,
                     "delta_accuracy_pp": float(d_acc_pp),
                     "delta_tokens": float(d_tok),
-                    "marginal_pp_per_1k_tokens": float(mtu),
+                    "marginal_pp_per_1k_tokens": mtu,
                 }
             )
     return results
 
 
 def find_knee_point_2d(points: Sequence[ConfigPoint]) -> ConfigPoint:
-    """Select the Pareto knee point maximizing perpendicular uplift above the extreme chord."""
+    """Select the Pareto knee point maximizing perpendicular uplift above the extreme chord.
+
+    Ties (including 2-point frontiers and collinear >=3-point frontiers) break consistently
+    in favor of higher accuracy.
+    """
     front = pareto_frontier_2d(points)
     if not front:
         raise ValueError("Cannot find knee point of empty configuration sequence.")
-    if len(front) <= 2:
-        return front[-1]
+    if len(front) == 1:
+        return front[0]
 
     min_tok = front[0].mean_tokens
     max_tok = front[-1].mean_tokens
@@ -288,15 +326,16 @@ def find_knee_point_2d(points: Sequence[ConfigPoint]) -> ConfigPoint:
     tok_range = max(max_tok - min_tok, 1e-12)
     acc_range = max(max_acc - min_acc, 1e-12)
 
-    best_pt = front[0]
-    best_score = -float("inf")
+    best_pt = front[-1]
+    best_key = (-float("inf"), -float("inf"), -float("inf"))
     for pt in front:
         norm_cost = (pt.mean_tokens - min_tok) / tok_range
         norm_acc = (pt.accuracy - min_acc) / acc_range
         # Perpendicular signed distance (up to 1/sqrt(2)) above chord y = x
-        chord_uplift = (norm_acc - norm_cost) / np.sqrt(2.0)
-        if chord_uplift > best_score:
-            best_score = float(chord_uplift)
+        chord_uplift = float((norm_acc - norm_cost) / np.sqrt(2.0))
+        key = (round(chord_uplift, 12), pt.accuracy, -pt.mean_tokens)
+        if key > best_key:
+            best_key = key
             best_pt = pt
     return best_pt
 
